@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Twitter Click'n'Save
-// @version     1.31.2-2026.11.29
+// @version     1.32.0-2026.12.08
 // @namespace   gh.alttiri
 // @description Add buttons to download images and videos in Twitter, also does some other enhancements.
 // @match       https://twitter.com/*
@@ -685,7 +685,7 @@ function hoistFeatures() {
     }
     /** @param {HTMLImageElement} img */
     function isImageThumb(img) {
-        const listItemEl = img.closest(`li[role="listitem"]`); // The image on "/media" page
+        const listItemEl = img.closest(`[role="listitem"]`); // The image on "/media" page
         return Boolean(listItemEl);
     }
     /** @param {HTMLImageElement} img */
