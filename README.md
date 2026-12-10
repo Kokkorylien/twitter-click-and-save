@@ -1,233 +1,136 @@
-# [Twitter Click'n'Save](https://github.com/AlttiRi/twitter-click-and-save#twitter-clicknsave)
+# X Click'n'Save：操作栏下载与自定义命名
 
-This userscript allows you to save media content (images, videos) from Twitter's tweets by just a click on a button which appears over the media in tweets.
+基于 [AlttiRi/twitter-click-and-save](https://github.com/AlttiRi/twitter-click-and-save) 的本地油猴改版。上游基线为 `572b9f9e3fd51a0f2fc439cd08259ad520adc3c7`（`1.32.0-2026.12.08`），本版为 `2.0.9-2026.12.10`。
 
-The content saves (downloads) with the most appropriate filename. The userscript also keeps the download history, so you will not download some media twice if you do not want it.
+`2.0.9` 新增照片查看器跨推文浏览：从个人照片/媒体网格点开照片后，使用 ↑/↓ 或左上方小按钮切换媒体推文，保留原生 ←/→ 的同条多图切换。顺序跟随来源筛选页，关闭后返回原网格。保留网格自动点赞/转发、查看器下载记录即时同步、操作栏对齐及深浅色适配。
 
-## Additional enhancements
-- Makes links direct in tweets and in the browser title
-- Highlight visited links
-- Automatically expands spoilers
-- Hides: sign up bar, sign up section; trends; topics to follow
+## 安装
 
-## Installation
+**[点击安装 / 更新油猴脚本](https://raw.githubusercontent.com/Kokkorylien/twitter-click-and-save/master/twitter-click-and-save.user.js)**，然后在用户脚本管理器中确认。仓库地址：[Kokkorylien/twitter-click-and-save](https://github.com/Kokkorylien/twitter-click-and-save)。
 
-_An installed userscript manager browser extension is required._*
+也可以从本地文件安装：
 
-To install just do two clicks:
+1. 在 Edge 的 Tampermonkey 中停用原版 Twitter Click'n'Save，避免两个脚本同时插入按钮。
+2. 打开油猴管理面板 → 实用工具 → 从文件导入，选择本目录的 `twitter-click-and-save.user.js`。也可以新建脚本，把该文件的全部内容粘贴进去并保存。
+3. 刷新 X 页面。油猴需获准在 `https://x.com/*` 或 `https://twitter.com/*` 上运行；如果管理器提示需要开启用户脚本执行支持，按其提示开启。
 
-1. **[Click on this link](https://greasyfork.org/scripts/430132-twitter-click-n-save/code/Twitter%20Click'n'Save.user.js)** _(to install it from [greasyfork](https://greasyfork.org/en/scripts/430132))_
-2. Confirm the installation in your userscript manager.
+这是独立分支，元数据已禁止从原仓库自动更新，避免本地改动被原版覆盖。后续更新时导入同名、同 namespace 的新版脚本即可；命名及下载行为设置由油猴保存，覆盖更新会保留，卸载时请留意管理器是否清除脚本数据。
 
-_*For example:
-Violentmonkey
-[![Chrome image by Google](https://github.com/user-attachments/assets/08515d91-3f98-42c4-a8d8-100118724898 "Download Violentmonkey for a Chromium based browser")](https://chrome.google.com/webstore/detail/violentmonkey/jinjaccalgkegednnccohejagnlnfdag)
-[![Firefox image by Mozilla Foundation](https://github.com/user-attachments/assets/b7292c1c-dc7b-44ab-a159-0935991c503f "Download Violentmonkey for Firefox")](https://addons.mozilla.org/firefox/addon/violentmonkey/),
-Tampermonkey
-[![Chrome image by Google](https://github.com/user-attachments/assets/08515d91-3f98-42c4-a8d8-100118724898 "Download Tampermonkey for a Chromium based browser")](https://chrome.google.com/webstore/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo)
-[![Firefox image by Mozilla Foundation](https://github.com/user-attachments/assets/b7292c1c-dc7b-44ab-a159-0935991c503f "Download Tampermonkey for Firefox")](https://addons.mozilla.org/firefox/addon/tampermonkey/),
-FireMonkey
-[![Firefox image by Mozilla Foundation](https://github.com/user-attachments/assets/b7292c1c-dc7b-44ab-a159-0935991c503f "Download FireMonkey for Firefox")](https://addons.mozilla.org/firefox/addon/firemonkey/),
-Greasemonkey
-[![Firefox image by Mozilla Foundation](https://github.com/user-attachments/assets/b7292c1c-dc7b-44ab-a159-0935991c503f "Download Greasemonkey for Firefox")](https://addons.mozilla.org/firefox/addon/greasemonkey/)._
+## 使用
 
-_Also, you can install the latest (beta) version from [GitHub](https://github.com/AlttiRi/twitter-click-and-save/raw/refs/heads/master/twitter-click-and-save.user.js)/[GHP](https://alttiri.github.io/twitter-click-and-save/twitter-click-and-save.user.js)._
+- 普通媒体推文：喜欢图标及计数右侧显示线形下载图标，直接点击下载本条推文的全部媒体。
+- 纯文字推文：下载列留空，不显示灰色禁用按钮，也不会进入键盘焦点；其他操作项与相同布局的媒体推文对齐。
+- 鼠标移到下载操作位或通过 Tab 聚焦后，小箭头会出现；点击可选择单项媒体。触屏上小箭头常驻。引用推文媒体单独分组；只有引用媒体时，主按钮下载引用媒体，并使用原作者和原推文 ID 命名。
+- 独立大图查看器、媒体网格或背景图没有操作栏时，改用实际媒体容器附近的常驻圆形线形入口。普通推文的入口仅放在喜欢右侧，等待操作栏出现时不显示角落备用按钮。
+- 个人照片/视频网格：每张卡片右下角显示一个下载入口，点击下载该推文的全部媒体，小箭头可选择单项；滚动新增或图片延迟加载后也会挂载。启用自动互动后，网格使用 X 接口执行对应推文的点赞/普通转发。
+- 图片优先原图，视频优先最高码率 MP4，GIF 保存为站点提供的 MP4。
+- 正在下载时禁止重复提交同一任务；部分失败后，点击主按钮只重试失败项。原图不可用时降级图片的文件名带 `_[sample]`，不计入原图下载历史。
+- 下载图形右下角的小勾表示有下载记录或已将下载交给浏览器。实际完成、取消或失败，请以 Edge 下载列表为准。
+- 同一页面里，查看器与外部媒体网格的下载记录即时同步；多媒体按完整清单判断，只有已启用的媒体都有下载记录时，其他入口才显示小勾。同步不发起额外请求，也不需要关闭查看器或刷新。
+- 操作栏使用紧凑的下载图标和小箭头，媒体数量与单项选择放在展开菜单内，为原有按钮保留空间。
 
----
+上游其他可选页面功能和历史导入/导出继续保留，可从油猴菜单中的 `Show settings` 调整；该旧设置窗口的选项需要刷新页面应用。新的命名及下载行为设置保存后立即生效。
 
-## Let's look
+## 照片查看器跨推文浏览
 
-![https://twitter.com/SpaceX/status/1418667693016711170](https://user-images.githubusercontent.com/16310547/126910424-497886d1-527c-493a-9a17-3e832b48ce05.png "https://twitter.com/SpaceX/status/1418667693016711170")
+先进入个人资料的照片筛选页（例如 `/用户名/media?filter=photo`），再点开照片。查看器关闭按钮右侧会显示两个 36px 圆形线框按钮，悬停可查看说明。
 
-It adds a colored download button to the left upper corner of a media. It appears only when you hover mouse pointer over the tweet.
-The red button means you did not save this image (or video), green — you have downloaded it right now, blue — the media is already saved.
+| 操作 | 行为 |
+| --- | --- |
+| ← / → | 保留 X 原生行为，切换同一条推文中的照片 |
+| ↑ / 左上方上箭头 | 来源网格中的上一条媒体推文，通常为更新的一条 |
+| ↓ / 左上方下箭头 | 来源网格中的下一条媒体推文，通常为更早的一条 |
 
-_Note: the green button does not disapper after the mouse leave the tweet in order to easier counting that you have downloaded right now._
+跨推文时从目标推文的网格媒体入口打开；同一条推文有多张缩略图时只算一条。顺序遵循当前网格及筛选结果，不通过推文 ID 排序，也不混入查看器中的回复、推荐或引用媒体。关闭查看器仍返回来源网格。
 
-## Filename format
+输入回复、打开菜单或设置弹窗时不接管方向键；切换进行中不会重复提交，长按不连续跳过多条。按钮与原生关闭按钮对齐，图片上的半透明深色底在深浅色页面中都能辨认。浏览本身不启动下载或自动点赞/转发。
 
-I sure this userscript saves files with **the best filename**.
+到达已载入列表末尾时，会尝试通过原生网格滚动加载更早的内容；等待 6 秒仍无下一条则显示提示，不循环跳回第一条。此加载路径已在离线原生路由替身中验证，真实 X 的分页加载仍由站点控制。直接打开或刷新独立 `/status/…/photo/…` 地址时没有来源网格顺序，因此不显示跨推文按钮，原生左右切图照常保留。
 
-The filename pattern looks so: `[twitter] {author}—{YYYY.MM.DD}—{id}—{filename}.{extension}`.
+更新后验收：从照片筛选页打开一条多图推文，先用 ←/→ 确认仍在本条切图，再按 ↓ 切到网格下一条、↑ 返回；点击左上方按钮应有同样效果，关闭后应回到原来的照片筛选页。
 
-The examples:
-- [twitter] SpaceX—2020.05.04—1257328055816601600—EXLtL49UYAA7vCG.jpg
-- [twitter] SpaceX—2021.03.30—1376902938635870209—Exu93-nU8AAMAiC.jpg
-- [twitter] SpaceX—2021.07.20—1417288642662338564—E6s4ZjGUUAEInfM.jpg
-- [twitter] SpaceX—2021.07.23—1418667693016711170—E7AdwdkUYAAqxy3.jpg
-- [twitter] SpaceX—2021.09.16—1438552431021932551—E_bDyKvXMAAm4RV.jpg
-- [twitter] SpaceX—2021.09.16—1438552431021932551—E_bDyKvX0AQbi17.jpg
+## 下载时自动点赞或转发
 
-**It's the perfect filename.**
+油猴菜单 → **下载行为设置**，或下载按钮的小箭头 → **下载行为设置**。
 
-Why? Because it resolves the problem of file organization and includes a lot of useful information!
+1. 勾选 **下载开始时自动互动**（默认关闭）。
+2. 互动方式选择 **点赞** 或 **转发（非引用）**。
+3. 点击 **保存**，之后主动点击下载时生效；刷新页面后仍保留。关闭开关并保存即可恢复仅下载。
 
-With this filename the downloaded **files are already organized**:
-with the default sorting by name (in a file explorer) the files will grouped by site, by user, by date and ordered by date and tweet ID.
-It's not a problem if the files are located in the different folders.
-Just perform the search by `[twitter]` in a root folder to list all files which you have download with this userscript. Again, they will be grouped and sorted only due to name sorting. That's extremely useful thing!
+互动对象始终是下载按钮所在的当前推文，选择引用媒体也不会切换到引用的原推文。已点赞或已转发时跳过，避免取消已有状态；一批多图只互动一次。同一推文的互动仍在等待时，其他下载入口会复用该次互动。
 
-You can easily find some media from the selected user in you local files (the media's **author is credited** in the filename), know when it was posted, and go to the tweet by pasting the tweet `ID` to `https://twitter.com/_/status/{ID}`. The "default" filename (for example, `EXLtL49UYAA7vCG.jpg`) is for "compatibility". For example, if someone shared with you a file with `E7AdwdkUYAAqxy3.jpg` filename you can check did you downloaded it just by the search in your local files.
+只在取得有效且已启用的媒体、即将开始下载时触发；浏览页面、展开媒体菜单、修改设置或媒体清单获取失败均不触发。优先使用 X 原生按钮，转发只选择普通转帖，不选择引用。没有原生控件的网格/独立媒体视图通过已登录的 X 接口执行：先读取未缓存的推文状态，已操作跳过，状态无法确认时不提交；仅发送单向点赞或普通转发。请求校验复用当前 X 客户端已初始化的模块，不另开页面，也不跳转离开网格。接口标识和校验模块对应 2026-12-10 的当前部署版本。
 
-The date format is `YYYY.MM.DD`. It's the only one proper format. It's unambiguous format. And it can be properly ordered by the sorting by name. The important detail is it's UTC date. So the same file downloaded by people in different time zones will have the same filename.
+互动等待和失败不阻塞文件下载；按钮提示及下载菜单显示互动状态。“已触发”表示原生页面已切换状态，“已提交”表示接口返回成功，最终状态以 X 页面为准。本次失败不会自动反复重试，后续主动下载仍可重新尝试。个人背景图不互动。
 
-`[twitter]`, not just `twitter`? The first character as a special character (not `a-zA-Z0-9`) separates the downloaded files with the userscript from other files with "usual" names. And it looks nice, like a common tag.
+## 命名规则
 
-Finally, "**—**" character. Probably, it's the best character for separating purpose. It just **one** character _(UTF-16)_, you do not need to add extra spaces around it to make it looks good. It's a rarely used character, that makes parsing easier.
+油猴菜单 → **下载命名设置**，或下载按钮的小箭头 → **下载命名设置**。
 
+默认文件名主体：
 
-_[@see `gallery-dl` config ↓](#gallery-dl-config)_
-
-## Addition enhancements (more details)
-
-While the main purpose of the userscript is to be **Twitter image and video downloader** it also does some useful things:
-
-### Direct links: in tweets, in title and `a:visited`
-
-![image](https://user-images.githubusercontent.com/16310547/126907767-49141217-7c43-470e-b5ea-ad0cdc6979fe.png)
-
-Twitter replaces all outer links in tweets with redirect links like it: https://t.co/0MLMmDhZRx?amp=1 (https://example.com).
-
-The userscript transforms redirect links to the original links.
-
-While [Twitter says that it's used for protection](https://developer.twitter.com/en/docs/tco), but it's mostly used for the analytic purpose.
-
-With the direct link you immediately see where it to goes (in the browser bottom corner), also you can copy exactly it with a context menu.
-
-In additional to it the userscript enables highlight of `:visited` links with `darkorange` color. So you can see did you visit the link before or not. (Note: it's based on the browser history which keeps visits within 3 months).
-
-The more useful feature is that it also adds to `t.co` links in the title the original links.
-
-For example, the default title:
-
-`Username on Twitter: "A test tweet. https://t.co/0MLMmDhZRx" / Twitter`
-
-transforms to
-
-`Username: "A test tweet. https://example.com/ (https://t.co/0MLMmDhZRx)"`
-
-It's very useful if you bookmark tweets. You can find the bookmarked tweet by searching of the site's name that was posted in the tweet, since the title is used as a bookmark's description.
-
-_And yes, I did not forget to add `rel="nofollow noopener noreferrer"` to the direct links (If you know what it is)._
-
-
-### Automatic spoiler expanding
-
-![Profile and Media Spoiler](https://user-images.githubusercontent.com/16310547/126909041-ad6cb522-a44f-49b6-992d-873bbd77ae8e.png)
-
-
-If you have no Twitter account, and you visit a profile or watch tweets with media that were marked as "may include potentially sensitive content" it's starting to be a pain to expand spoilers by a click on "View" button each damning time.
-
-This userscript does it automatically, instantly.
-
-
-### Unnecessary content hiding: sign up bar/section; trends; topics to follow
-
-![Screenshot](https://user-images.githubusercontent.com/16310547/126911788-1cf9ec76-a415-49d2-9428-4f8a7ae1ca7d.png)
-
-It hides the sign-up bar and the sign-up section which shows all time while you are not logged in.
-
-_(Note: of course, you are able to log in/sing up in [the front page](https://twitter.com/) or in the pop-up that appears after you click on some button ("Like", "Follow"))_
-
-![Screenshot](https://user-images.githubusercontent.com/16310547/126912048-5efa30be-db76-4b7e-bd4a-7dc9d0dddb11.png)
-
-Finally, it hides "Trends" and "Topic to follow" by default. I find them useless, but you can do not agree with me, so it's not a big problem to disable this option. Just comment three related lines in the code in `Features to execute` section.
-
-UPD. Hiding of the Sign-Up bottom bar also hides "Messages" block. In additional, the hiding the bottom bar can disable autoplaying videos that can be useful. You need to set `doNotPlayVideosAutomatically` to `true` for that.
-
-![Messages](https://user-images.githubusercontent.com/16310547/133233108-807bdca2-7fb0-4324-b98c-bbadbd008d55.png)
-
-
----
-
-## Gallery-dl config
-This userscript is suited for single media downloading. If you want to download a balk of media, use [gallery-dl](https://github.com/mikf/gallery-dl).
-
-To have [the same filenames ↑](#filename-format) use the follow config:
-```json
-"twitter": {
-    "directory": ["[gallery-dl]", "[{category}] {author[name]}"],
-    "filename": "[{category}] {author[name]}—{date:%Y.%m.%d}—{retweet_id|tweet_id}—{filename}.{extension}",
-    "retweets": "original",
-    "videos": true
-}
+```text
+{author}_{date}_{tweetId}_{index}
 ```
 
-Update: Since March 2022 Twitter now requires an account to watch NSFW content, so you need to use in gallery-dl **either** `"auth_token"` cookie from the browser where you are logged in, **or** `"username"` and `"password"`. (It's optionally, if you are going to download NSFW content.)
-```json
-    "cookies": {
-        "auth_token": "ABCDEF"
-    }
-```
-Only replace the example `"auth_token"`'s value with yours, or use `"username"` and `"password"` instead:
-```json
-    "username": "admin",
-    "password": "123"
+示例：
+
+```text
+artist_2026-12-08_1998123456789012345_01.jpg
+artist_2026-12-08_1998123456789012345_02.mp4
 ```
 
+| 变量 | 含义 |
+| --- | --- |
+| `{author}` | 账号名，不带 @ |
+| `{displayName}` | 显示名称 |
+| `{tweetId}` | 媒体所属的原推文 ID |
+| `{date}` | 推文发布时间；优先推文数据，缺少时由推文 ID 解析 |
+| `{downloadDate}` | 当前下载时间 |
+| `{mediaDate}` | 媒体响应的 Last-Modified，缺少时留空 |
+| `{index}` | 在所属推文中的媒体序号，从 01 开始，图片和视频连续编号 |
+| `{type}` | image / video / gif；GIF 的实际扩展名仍是 mp4 |
+| `{original}` | 原始资源文件名主体 |
+| `{text}` | 正文，可在设置中限制长度；缺少时留空 |
 
-The entire config file will look, for example, so:
+可以分别设置图片和视频模板。模板只填写主体，正确扩展名自动追加；多媒体模板没有 `{index}` 时自动补序号。非法文件名字符会替换，超长名称会缩短，并尽量保留推文 ID 和序号。重复下载的跨次重名处理遵循浏览器下载设置。
 
-```json
-{
-    "extractor": {
-        "base-directory": "./",
-        "...": "...",
-        "...": "...",
-        "reddit": {
-            "...": "..."
-        },
+日期格式支持 `YYYY`、`YY`、`MM`、`DD`、`hh`、`mm`、`ss`，以及 `-`、`_`、`.` 和空格；时区可以选本地或 UTC。命名设置保存在脚本管理器中，在 x.com 与 twitter.com 共用；下载历史继续兼容原脚本的站点 localStorage，两域名的历史不自动合并。
 
-        "twitter": {
-            "directory": ["[gallery-dl]", "[{category}] {author[name]}"],
-            "filename": "[{category}] {author[name]}—{date:%Y.%m.%d}—{retweet_id|tweet_id}—{filename}.{extension}",
-            "retweets": "original",
-            "videos": true,
-            "cookies": {
-                "auth_token": ""
-            }
-        },
+## 验证状态与真实页面验收
 
-        "tumblr": {
-            "...": "...",
-            "...": "..."
-        }
-    }
-}
+已在本机 Edge 中通过完全拦截网络的模拟 X 页面执行完整脚本，验证了新旧 DOM、延迟加载、节点复用、单项与多项下载、混合媒体、GIF、引用来源、命名持久化、UTC 跨日、失败重试、原图降级、PNG 回退、独立图片和背景图入口。测试检查了实际下载文件名及浏览器任务完成结果。
+
+已在用户登录的 T3 浏览器中临时挂载同一份入口代码，核对真实详情操作栏及其下方时间线操作栏。真实有媒体/纯文字两行的所有列坐标、宽度一致，下载列约 92.53px，主按钮保持 36/40px；下载图形相对点击区域上移 1px。深浅色中主图标匹配原生 #999/#666，空位始终不可见。真实页面检查没有点击点赞、转发或下载，也没有更改账号保存的主题偏好；线上媒体接口和用户已安装的油猴执行环境尚未进行实际下载验收。
+
+安装后按下面顺序验收即可：
+
+1. 打开一条多图推文：确认喜欢右侧只有一个入口，鼠标移开后仍可见，图片角落没有原版方块；下载数量和原图尺寸符合预期。
+2. 打开视频或 GIF 推文：确认文件为 MP4；打开含引用媒体的推文，用小箭头选择引用项，确认文件名使用原作者和原 ID。
+3. 在命名设置中改成 `{author}_{tweetId}_{type}_{index}`，保存后下载；确认名称改变且刷新页面后设置仍保留。
+4. 滚动加载新推文、切换喜欢状态，再进入大图查看器：确认入口不重复、不串到其他推文，窄窗口不会遮住原按钮。
+
+测试代码需要 Node.js、Playwright 和本机 Edge。可以将 `XDOWNLOAD_PLAYWRIGHT` 设为现有 Playwright 模块路径，将 `XDOWNLOAD_BROWSER` 设为现有浏览器可执行文件路径，然后运行：
+
+```text
+node tests/userscript.test.cjs
+node tests/layout.test.cjs
+node tests/behavior.test.cjs
+node tests/navigation.test.cjs
 ```
-(Just replace the default settings for [`"twitter"`](https://github.com/mikf/gallery-dl/blob/5eca3781be862e80d871bd6e51fc26e1ff73f0db/docs/gallery-dl.conf#L255-L268) in your [`%HOMEPATH%/gallery-dl.conf`](https://github.com/mikf/gallery-dl/blob/master/docs/gallery-dl.conf) config file.)
 
-_Do not forget to add a comma (`,`) if you put this in the middle of the json file._
+测试拦截全部请求，不访问真实 X、不需要登录，也不修改已安装的油猴脚本。布局回归包含经过简化的真实时间线、详情操作栏及个人照片网格 DOM，覆盖引用 SVG、中文标签、同 ID 嵌套容器、详情页回复区、操作栏延迟/替换、两种控件尺寸和深浅色切换；另验证网格在照片/视频/全部媒体 URL 上每卡一个入口、延迟加载、滚动新增及节点复用。下载回归完成 35 个模拟媒体的实际浏览器下载，包括网格互动接口请求/响应、重复下载跳过、互动等待/拒绝不影响文件，以及真实照片查看器 DOM 下的鼠标悬停/点击和菜单操作。新增查看器与网格同时挂载时的即时打勾、菜单记录、关闭后保持、无额外 API 请求、部分失败后重试、降级图片和卡片复用验证。
 
-To download `someone`'s media use (`/media` endpoint):
-- `gallery-dl https://twitter.com/someone/media`
+`2.0.6` 已在登录的真实 `media?filter=photo` 页面临时挂载入口代码：34 个照片卡片各一个按钮，入口完整位于卡片内，距右/下边缘均为 8px。真实检查使用下载/API 替身，不提交下载或互动；未更改已安装脚本。
 
-If `someone`'s has a lot of posts (more than 1000) use a search result downloading:
-- `gallery-dl "https://twitter.com/search?q=from:someone"`
+下载行为用例用同一份入口源码和离线原生按钮替身，覆盖默认关闭、设置即时生效及持久化、新旧 DOM、已操作跳过、多媒体一次互动、等待不阻塞下载、引用媒体互动对象、错误提示、无关/撤销菜单拒绝、推文节点复用以及无互动按钮/背景图。已核对登录页面真实转发菜单的按钮关联和中文“转帖/引用”结构；验证中未向真实账号提交点赞或转发，线上账号互动的最终成功尚未实测。
 
----
+`2.0.7` 在用户提供的真实照片查看器中复现了下载位置实际命中关闭层；修复后鼠标命中下载按钮，悬停有效，物理点击触发一次下载替身，页面保持打开，小箭头也能打开菜单。实际页面的请求校验桥接成功取得当前客户端生成值且完成清理；接口写入只在离线环境拦截验证，没有向真实账号提交互动。
 
-### Additional notes
-1. Some features are language dependent. Currently, the script works fully with `"en"`, `"es"`, `"ru"`, `"zh"`, `"ja"`. See `getLanguageConstants` function. You can add `?lang=en` in the address bar to temporary change your language to check the work of the script.
+`2.0.9` 导航用例全部离线拦截网络，运行真实新增导航代码及原生路由替身，验证上下键/物理按钮、左右切图不受影响、多图去重、网格顺序、输入框及菜单避让、异步切换去重、原生滚动追加、末尾提示、关闭/重新打开和独立照片地址。无关查看器变更不重新扫描背景网格；导航过程中下载、媒体 API 和互动调用均为零。现有布局、下载行为及完整脚本回归全部通过，完整脚本完成 35 个模拟媒体的实际浏览器下载。
 
-2. The script uses `LocalStorage` to keep the download history.
+最终导航代码已在登录的 T3 浏览器真实 `media?filter=photo` 页面临时挂载：物理按钮及上下键按相邻推文顺序连续切换，关闭返回原筛选 URL；按钮为 36px、顶部 12px，与原生关闭按钮上下边缘一致，深浅色下点击命中均正确。检查后恢复原主题并清理临时挂载，未修改已安装油猴脚本。真实分页边界尚未验证，左右多图切换保留的验证来自离线原生按键替身。
 
-3. If you see the `[warning] Original images are not available.` warning on the button:
+## 许可证
 
-   ![image](https://user-images.githubusercontent.com/16310547/226091371-81fb07bf-8bc8-45df-a619-b90deb1ecf4d.png)
-
-   it means that the original image `orig`, or `4096x4096` is not available.
-
-   Possible reasons: the tweet containing the image was deleted, or some site issue (possibly, temporal — in this case try to download the image later).
-
-
-
-### Recommendations
-- Use [uBlock Origin](https://github.com/gorhill/uBlock) web extension for an advertisement blocking.
-- For bulk download use [gallery-dl](https://github.com/mikf/gallery-dl) console program as mentioned [above](#gallery-dl-config).
-- In Firefox, I recommend to disable `browser.download.alwaysOpenPanel` in `about:config` in order to the download popup does not open each download.
-
-
-### If the script does not work
-
-The userscript may do not work if you have set `"Enhanced Tracking Protection"` to `"Strict"` in Firefox (`"Tracking content"` option of the "Custom" preset) in `about:preferences#privacy`. Try to enable `"Strict Tracking Protection Fix"` in the userscript settings popup.
+遵循 GPL-3.0，保留上游作者署名；许可证全文见 `LICENSE`。本目录的用户脚本即完整可修改源码，无额外构建步骤。

@@ -1,29 +1,34 @@
 // ==UserScript==
-// @name        Twitter Click'n'Save
-// @version     1.32.0-2026.12.08
-// @namespace   gh.alttiri
-// @description Add buttons to download images and videos in Twitter, also does some other enhancements.
+// @name        X Click'n'Save — 操作栏下载与自定义命名
+// @version     2.0.9-2026.12.10
+// @namespace   local.xdownload
+// @description 在 X 喜欢按钮右侧下载图片/视频，支持自定义文件名、下载记录及照片查看器跨推文浏览。
 // @match       https://twitter.com/*
 // @match       https://x.com/*
-// @homepageURL https://github.com/AlttiRi/twitter-click-and-save
-// @supportURL  https://github.com/AlttiRi/twitter-click-and-save/issues
+// @homepageURL https://github.com/Kokkorylien/twitter-click-and-save
 // @license     GPL-3.0
 // @grant       GM.registerMenuCommand
+// @grant       GM.getValue
+// @grant       GM.setValue
+// @updateURL   none
+// @downloadURL none
 // @run-at      document-end
-// @icon        https://raw.githubusercontent.com/AlttiRi/twitter-click-and-save/master/x-icon-with-button.png
-// @author      [Alt'tiRi]
+// @author      [Alt'tiRi], XDownload contributors
 // ==/UserScript==
 // ---------------------------------------------------------------------------------------------------------------------
 // ---------------------------------------------------------------------------------------------------------------------
 
 
 
-// Please, report bugs and suggestions on GitHub, not Greasyfork. I rarely visit Greasyfork.
-// --> https://github.com/AlttiRi/twitter-click-and-save/issues <--
+// Local fork of AlttiRi/twitter-click-and-save, based on commit 572b9f9e3fd51a0f2fc439cd08259ad520adc3c7.
+// This fork's interface and naming changes are maintained separately from upstream.
 
 
 
 // ---------------------------------------------------------------------------------------------------------------------
+(async function () {
+"use strict";
+
 const sitename = location.hostname.replace(".com", ""); // "twitter" | "x"
 // ---------------------------------------------------------------------------------------------------------------------
 // --- "Imports" --- //
@@ -46,15 +51,12 @@ const {
     isFirefox,
     isFirefoxUserscriptContext,
     getBrowserName,
-    removeSearchParams,
-    renderTemplateString,
     formatSizeWinLike,
 } = getUtils({verbose});
 
 const LS = hoistLS({verbose});
 
 const API = hoistAPI();
-const Tweet = hoistTweet();
 const Features = hoistFeatures();
 const I18N = getLanguageConstants();
 
@@ -117,21 +119,6 @@ historyHelper.migrateLocalStore();
  */
 const datePattern = "YYYY.MM.DD";
 
-/**
- * I strongly do NOT recommend to change the filename pattern format.
- *
- * The filename may look a bit long, but here I wrote why the used filename pattern is the way it is:
- * https://github.com/AlttiRi/twitter-click-and-save?tab=readme-ov-file#filename-format
- *
- * If you really need to change it, and you understand WHAT and WHY you do,
- * you can modify the follow lines in the source code.
- *
- * Note, that the script updating will overwrite the changes.
- * */
-const imageFilenameTemplate      = `[twitter]{sampleText} {author}—{lastModifiedDate}—{tweetId}—{name}.{extension}`;
-const videoFilenameTemplate      = `[twitter] {author}—{lastModifiedDate}—{tweetId}—{name}.{extension}`;
-const backgroundFilenameTemplate = `[twitter][bg] {username}—{lastModifiedDate}—{id}—{seconds}.{extension}`;
-
 // ---------------------------------------------------------------------------------------------------------------------
 
 if (typeof GM === "object" && typeof GM?.registerMenuCommand === "function") {
@@ -139,6 +126,7 @@ if (typeof GM === "object" && typeof GM?.registerMenuCommand === "function") {
 }
 
 const settings = loadSettings();
+const xdl = await createXDownload();
 
 if (verbose) {
     console.log("[ujs][settings]", settings);
@@ -194,8 +182,7 @@ function execFeaturesImmediately() {
  // settings.expandSpoilers     && Features.expandSpoilers(); // 2025.08.08 // "Scan to confirm your age" popup
 }
 function execFeatures() {
-    settings.imagesHandler      && Features.imagesHandler();
-    settings.videoHandler       && Features.videoHandler();
+
  // settings.expandSpoilers     && Features.expandSpoilers(); // 2025.08.08 // "Scan to confirm your age" popup
     settings.hideSignUpSection  && Features.hideSignUpSection();
     settings.directLinks        && Features.directLinks();
@@ -212,6 +199,7 @@ function execFeatures() {
     const {once, onChangeImmediate, onChange} = feats;
 
     once();
+    xdl.scan(document);
     onChangeImmediate();
     const onChangeThrottled = throttle(onChange, 250);
     onChangeThrottled();
@@ -220,11 +208,15 @@ function execFeatures() {
     const observerOptions = {
         subtree: true,
         childList: true,
+        attributes: true,
+        attributeFilter: ["src", "poster", "data-href", "href", "data-testid", "data-engagement-action", "aria-label", "aria-pressed"],
     };
     const observer = new MutationObserver(callback);
     observer.observe(targetNode, observerOptions);
 
     function callback(mutationList, _observer) {
+        xdl.changed(mutationList);
+        if (mutationList.every(change => xdl.owns(change.target))) return;
         verbose && console.log("[ujs][mutationList]", mutationList);
         onChangeImmediate();
         onChangeThrottled();
@@ -258,7 +250,6 @@ function loadSettings() {
         addRequiredCSS: true,
 
         hideLoginPopup: false,
-        addBorder: true,
         cssRemoveMultimediaCarousel: true,
 
         strictTrackingProtectionFix: true,
@@ -297,7 +288,10 @@ function showSettings() {
   `;
     const modalSettingsStyle = `
     background-color: white;
-    min-width: 320px;
+    min-width: 280px;
+    max-width: min(760px, 95vw);
+    max-height: 90vh;
+    overflow: auto;
     min-height: 320px;
     border: 1px solid darkgray;
     padding: 8px;
@@ -310,7 +304,7 @@ function showSettings() {
       <div class="ujs-modal-settings" style="${modalSettingsStyle}">
           <fieldset>
               <legend>Optional</legend>
-              <label title="Makes the button more visible"><input type="checkbox" ${s.addBorder ? "checked" : ""} name="addBorder">Add a white border to the download button<br/></label>
+              <button type="button" class="xdl-open-naming">下载命名设置</button>
               <label title="WARNING: It may broke the login page, but it works fine if you logged in and want to hide 'Messages'"><input type="checkbox" ${s.hideSignUpBottomBarAndMessages ? "checked" : ""} name="hideSignUpBottomBarAndMessages">Hide <strike><b>Sign Up Bar</b> and</strike> <b>Messages</b> and <b>Cookies</b> (in the bottom). <span title="WARNING: It may broke the login page!">(beta)</span><br/></label>
               <label><input type="checkbox" ${s.hideTrends ? "checked" : ""} name="hideTrends">Hide <b>Trends</b> (in the right column)*<br/></label>
               <label hidden><input type="checkbox" ${s.doNotPlayVideosAutomatically ? "checked" : ""} name="doNotPlayVideosAutomatically">Do <i>Not</i> Play Videos Automatically</b><br/></label>
@@ -383,6 +377,8 @@ function showSettings() {
         await sleep(1800);
         button.classList.remove("ujs-btn-error");
     }
+
+    document.querySelector(".xdl-open-naming").addEventListener("click", () => { closeSetting(); xdl.showSettings(); });
 
     const exportButton = document.querySelector("body > .ujs-modal-wrapper .ujs-reload-export-button");
     const importButton = document.querySelector("body > .ujs-modal-wrapper .ujs-reload-import-button");
@@ -474,164 +470,18 @@ function getLocalStorages() {
 // ---------------------------------------------------------------------------------------------------------------------
 // --- Twitter.Features --- //
 function hoistFeatures() {
-    // ❌ image
-    const errorStyle   = `background-image: url("https://abs-0.twimg.com/emoji/v2/svg/274c.svg"); background-size: 1.5em; background-position: center; background-repeat: no-repeat;`;
-    // ⚠  image
-    const warningStyle = `background-image: url("https://abs-0.twimg.com/emoji/v2/svg/26a0.svg"); background-size: 1.5em; background-position: center; background-repeat: no-repeat;`;
-
     class Btn {
-        /**
-         * @example
-         *   Btn.error({
-         *      btn, err,
-         *      text: "Something failed.",
-         *   });
-         * @param {object}  opts
-         * @param {HTMLElement} opts.btn
-         * @param {Error}       opts.err
-         * @param {string}  [opts.text = ""]
-         */
-        static error({btn, err, text = ""} = {}) {
-            if (verbose) {
-                console.error(err);
-            }
-            const btnErrorTextElem = btn.querySelector(".ujs-btn-error-text");
-            btn.classList.add("ujs-error");
-            btnErrorTextElem.textContent = "";
-            btnErrorTextElem.style = errorStyle;
-            let title = err.message;
-            if (text) {
-                title = text + "\n" + err.message;
-            }
-            if (title.includes("{ffHint}")) {
-                title =  title.replace("{ffHint}", Btn.getFFHint());
-            }
-            btn.title   = title;
-            err.message = title;
+        static error({btn, err, text = ""}) {
+            btn.dataset.warning = text ? `${text}\n${err.message}` : err.message;
+            btn.title = btn.dataset.warning;
             return err;
         }
-        static warning({btn, text = ""} = {}) {
-            const btnErrorTextElem = btn.querySelector(".ujs-btn-error-text");
-            btn.classList.add("ujs-error");
-            btnErrorTextElem.textContent = "";
-            btnErrorTextElem.style = warningStyle;
-            btn.title = "[warning] " + text;
-        }
-        static getFFHint() {
-            const needFFHint = (isFirefox || isFirefoxUserscriptContext) && !settings.strictTrackingProtectionFix;
-            const ffHint = needFFHint ? "\nTry to enable 'Strict Tracking Protection Fix' in the userscript settings." : "";
-            return ffHint;
-        }
-        static clearState(btn) {
-            const btnErrorTextElem = btn.querySelector(".ujs-btn-error-text");
-            if (btn.textContent !== "") {
-                btnErrorTextElem.textContent = "";
-            }
-            btn.classList.remove("ujs-error");
-        }
-        static alreadyDownloaded(btn) {
-            btn.classList.add("ujs-already-downloaded");
-        }
-        static startDownloading(btn) {  // on the button click, let's start do things
-            btn.classList.add("ujs-downloading");
-        }
-        static connectionWaiting(btn) { // the resource request was sent, waiting for the response
-            btn.title = "Downloading... (waiting for connection)";
-        }
-        /**
-         * @param {MouseEvent} event
-         * @return HTMLElement
-         */
-        static getBtnElemFromEvent(event) {
-            /** @type HTMLElement */
-            const btn = event.currentTarget;
-            if (!btn.classList.contains("ujs-btn-download")) {
-                if (verbose) {
-                    console.error("[ujs][warning] Download button element not found");
-                }
-                throw new Error("Download button element not found");
-            }
-            return btn;
-        }
+        static warning({btn, text}) { btn.dataset.warning = text; }
+        static connectionWaiting(btn) { btn.title = "正在获取媒体…"; }
         static getOnProgress(btn) {
-            const btnProgress = btn.querySelector(".ujs-progress");
-            const onProgress = ({loaded, total}) => {
-                btnProgress.style.cssText = "--progress: " + loaded / total * 90 + "%"; // [note] total can be `0`
-                btnProgress.dataset.downloaded = loaded;
-                btnProgress.dataset.total = total;
-                if (!total) {
-                    btn.title = `Downloading: ${formatSizeWinLike(loaded)}`;
-                } else {
-                    btn.title = `Downloading: ${formatSizeWinLike(loaded)} / ${formatSizeWinLike(total)}`;
-                }
+            return ({loaded, total}) => {
+                btn.title = total ? `正在获取：${formatSizeWinLike(loaded)} / ${formatSizeWinLike(total)}` : `正在获取：${formatSizeWinLike(loaded)}`;
             };
-            return onProgress;
-        }
-        static completeProgress(btn) {
-            const btnProgress = btn.querySelector(".ujs-progress");
-            btnProgress.style.cssText = "--progress: 100%";
-            if (btn.title.startsWith("Downloading:")) {
-                btn.title = `Downloaded: ${formatSizeWinLike(Number(btnProgress.dataset.downloaded))}`;
-            }
-        }
-        static resetProgress(btn) {
-            const btnProgress = btn.querySelector(".ujs-progress");
-            btnProgress.style.cssText = "--progress: 0%";
-        }
-
-        static resetMediaProgress(btn) {
-            const mediaProgress = btn.querySelector(".ujs-media-progress");
-            mediaProgress.style.cssText = "--media-progress: 0%";
-        }
-        static setMediaProgress(btn, downloaded, total) {
-            const mediaProgress = btn.querySelector(".ujs-media-progress");
-            mediaProgress.style.cssText = "--media-progress: " + Math.min(100, downloaded / total * 100 + 10) + "%";
-        }
-        static isDownloaded(btn) {
-            return btn.classList.contains("ujs-already-downloaded") || btn.classList.contains("ujs-downloaded");
-        }
-        static markAsNotDownloaded(btn) {
-            btn.classList.remove("ujs-downloaded");
-            btn.classList.remove("ujs-recently-downloaded");
-        }
-        static markAsDownloaded(btn) {
-            btn.classList.remove("ujs-downloading");
-            btn.classList.remove("ujs-recently-downloaded");
-            btn.classList.add("ujs-downloaded");
-            btn.addEventListener("pointerenter", _ => {
-                btn.classList.add("ujs-recently-downloaded");
-            }, {once: true});
-        }
-        static createButton({url, downloaded, isVideo, isThumb, isMultiMedia}) {
-            const btn = document.createElement("div");
-            btn.innerHTML = `
-<div class="ujs-btn-common ujs-btn-background">
-  <div class="ujs-dot ujs-multimedia-icon ujs-media-progress" style="--media-progress: 0%"></div>
-  <div class="ujs-dot ujs-multimedia-icon ujs-back"></div>
-</div>
-<div class="ujs-btn-common ujs-hover"></div>
-<div class="ujs-btn-common ujs-shadow"></div>
-<div class="ujs-btn-common ujs-progress" style="--progress: 0%"></div>
-<div class="ujs-btn-common ujs-btn-error-text"></div>`.trimStart();
-            btn.classList.add("ujs-btn-download");
-            if (!downloaded) {
-                btn.classList.add("ujs-not-downloaded");
-            } else {
-                btn.classList.add("ujs-already-downloaded");
-            }
-            if (isVideo) {
-                btn.classList.add("ujs-video");
-            }
-            if (url) {
-                btn.dataset.url = url;
-            }
-            if (isThumb) {
-                btn.dataset.thumb = "true";
-            }
-            if (isMultiMedia) {
-                btn.dataset.isMultiMedia = "true";
-            }
-            return btn;
         }
     }
 
@@ -671,348 +521,20 @@ function hoistFeatures() {
         }
     }
 
-    /** @param {HTMLImageElement} img */
-    function getImgParentElem(img) {
-        // find the parent "a"
-        // - for an image in a tweet ("expanded_url" - "/_/status/123456/photo/1")
-        // - or for an image/video on "/media" page (".../photo/1" / ".../video/1").
-        let parentElem = img.closest("a");
-        if (!parentElem) { // for video posters, or when `location.href` is "expanded_url"
-            verbose && console.log(`[ujs][getImgParentElem] No parent "expanded_url" link`, img);
-            parentElem = img.parentElement;
-        }
-        return parentElem;
-    }
-    /** @param {HTMLImageElement} img */
-    function isImageThumb(img) {
-        const listItemEl = img.closest(`[role="listitem"]`); // The image on "/media" page
-        return Boolean(listItemEl);
-    }
-    /** @param {HTMLImageElement} img */
-    async function skipImage(img) {
-        // Just in case: inline images are not media (Twitter does not seem to use them, at least in the old design).
-        if (img.src.startsWith("data:")) {
-            return true;
-        }
-        if (img.closest("button")) {
-            return true;
-        }
-        // Age-restricted adult content.
-        if (img.src === "https://pbs.twimg.com/media/GxJIrSUagAAK-ZP?format=jpg&name=240x240") {
-            return true;
-        }
-        if (img.width === 0) {
-            const imgOnload = new Promise(async (resolve) => {
-                img.onload = resolve;
-            });
-            await Promise.any([imgOnload, sleep(500)]);
-            await sleep(10); // to get updated img.width
-            if (img.width === 0) {
-                // The image is lazy-loaded (or it is a hidden carousel slide).
-                // Media images still can be handled, since their URL is enough to download them.
-                return !/\/(?:media|profile_banners|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\//.test(img.src);
-            }
-        }
-        return img.width < 140;
-    }
-
     class Core {
-        static async imagesHandler() {
-            verbose && console.log("[ujs][imagesHandler]");
-            const images = document.querySelectorAll(`img:not([data-handled]):not([src$=".svg"])`);
-            for (const img of images) { // let's mark them first, since handling is one by one with `await`
-                img.dataset.handled = "true";
-            }
-            for (const img of images) {
-                if (await skipImage(img)) {
-                    continue;
-                }
-                verbose && console.log("[ujs][imagesHandler]", {img, img_width: img.width});
-
-                const parentElem = getImgParentElem(img);
-                const isThumb = isImageThumb(img);
-                const isVideoThumb = Core._isVideoPoster(img);
-                if (isThumb && parentElem.querySelector("svg")) {
-                    Core._multiMediaThumbHandler(img, isThumb, parentElem, isVideoThumb);
-                    continue;
-                }
-                const isVideoPoster = isVideoThumb || Core._isVideoPosterImage(img) || Core._isVideoTweet(img);
-                if (isVideoPoster) {
-                    Core._videoPosterHandler(img, isThumb, Core._getMediaContainer(img));
-                    continue;
-                }
-                Core._imagesHandler(img, isThumb, parentElem);
-            }
+        static hasHistory(media) {
+            return media.type === "video"
+                ? VideoHistory.isDownloaded({tweetId: media.tweet_id, videoIndex: media.type_index})
+                : ImageHistory.isDownloaded({id: media.tweet_id, url: media.download_url});
         }
-        static _imagesHandler(img, isThumb, btnPlace) {
-            const btn = Btn.createButton({url: img.src, isThumb});
-            btn.addEventListener("click", Core._imageClickHandler);
-            btnPlace.dataset.ujsMediaWrapper = "true";
-            btnPlace.append(btn);
-
-            const downloaded = ImageHistory.isDownloaded({
-                id: Tweet.of(btn).id,
-                url: btn.dataset.url
-            });
-            if (downloaded) {
-                Btn.alreadyDownloaded(btn);
-            }
-            void sleep(50).then(() => {
-                if (location.href.includes("/status/")) {
-                    const rect = btn.getBoundingClientRect();
-                    if (rect.x < 55 && rect.y < 55) {
-                        btn.style.marginLeft = "2.5%";
-                        btn.style.marginTop  = "0.5%";
-                    }
-                }
-            });
-        }
-
-        /** @param {HTMLImageElement} img */
-        static _isVideoPoster(img) {
-            const result = img.src.includes("ext_tw_video_thumb")
-                        || img.src.includes("amplify_video_thumb")
-                        || img.src.includes("tweet_video_thumb") /* GIF thumb */;
-            return result;
-        }
-
-        /**
-         * Returns a media identity from an image URL, ignoring the `name`/`format` search params.
-         * @param {string} [url]
-         * @returns {string | null}
-         */
-        static _getMediaKeyFromUrl(url) {
-            if (!url) {
-                return null;
-            }
-            const {pathname} = new URL(url);
-            // https://pbs.twimg.com/media/HXBS_RyWMAAE_VR.jpg -> HXBS_RyWMAAE_VR
-            const imageName = pathname.match(/\/media\/(?<name>[^/.]+)/)?.groups.name;
-            if (imageName) {
-                return imageName;
-            }
-            // https://pbs.twimg.com/ext_tw_video_thumb/1418673666997489670/pu/img/xxx.jpg -> 1418673666997489670
-            const videoId = pathname.match(/\/(?:ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\/(?<id>\d+)/)?.groups.id;
-            if (videoId) {
-                return videoId;
-            }
-            return pathname;
-        }
-
-        /**
-         * Returns the download buttons that were already created for the same media as `url`.
-         * @param {HTMLElement} elem
-         * @param {string | null} url
-         * @returns {HTMLElement[]}
-         */
-        static _findSameMediaBtns(elem, url) {
-            const mediaKey = Core._getMediaKeyFromUrl(url);
-            if (!mediaKey) {
-                return [];
-            }
-            const scope = elem.closest("article") || document;
-            return [...scope.querySelectorAll(".ujs-btn-download")]
-                .filter(btn => Core._getMediaKeyFromUrl(btn.dataset.url) === mediaKey);
-        }
-
-        /**
-         * The poster of a video can have a regular `/media/` URL (for example, for embedded videos).
-         * In this case the `<video>` element is placed in the same media container.
-         * @param {HTMLImageElement} img
-         */
-        static _isVideoPosterImage(img) {
-            if (Core._isVideoPoster(img)) {
-                return true;
-            }
-            if (!img.src.includes("/media/")) {
-                return false;
-            }
-            const container = Core._getMediaContainer(img);
-            return Boolean(container.querySelector("video"));
-        }
-
-        /**
-         * Returns the visual container of a media element.
-         * The new Twitter's DOM has no `data-testid` attributes, so it is detected by its computed styles.
-         * @param {HTMLElement} elem
-         * @returns {HTMLElement}
-         */
-        static _getMediaContainer(elem) {
-            let firstPositioned = null;
-            let node = elem.parentElement;
-            while (node && node !== document.body) {
-                const style = getComputedStyle(node);
-                if (style.position !== "static" && !firstPositioned) {
-                    firstPositioned = node;
-                }
-                if (style.position === "relative" && (style.overflow === "hidden" || style.overflow === "clip")) {
-                    return node;
-                }
-                if (node.tagName === "ARTICLE") {
-                    break;
-                }
-                node = node.parentElement;
-            }
-            return firstPositioned || elem.parentElement;
-        }
-        /** @param {HTMLImageElement} img */ // seems outdated // todo: delete
-        static _isVideoTweet(img) {
-            const result = img.alt === "Animated Text GIF"
-                        || img.alt === "Embedded video"
-                        || img.closest(`a[aria-label="Embedded video"]`);
-            verbose && console.log("[ujs][_isVideoTweet]", result, img);
-            return result;
-        }
-
-        // `tweetElem` -> Map<tweetId, videoCount>, since a tweet may contain videos with different tweet IDs (QRT).
-        static tweetVidWeakMap = new WeakMap();
-        /** @returns {number} The index of the video in the tweet (for the download history) */
-        static _getNextVideoIndex(tweetElem, tweetId) {
-            if (!tweetElem) {
-                return 0;
-            }
-            let map = Core.tweetVidWeakMap.get(tweetElem);
-            if (!map) {
-                map = new Map();
-                Core.tweetVidWeakMap.set(tweetElem, map);
-            }
-            const videoIndex = map.get(tweetId) ?? 0;
-            map.set(tweetId, videoIndex + 1);
-            return videoIndex;
-        }
-
-        static async videoHandler() {
-            const videos = document.querySelectorAll("video:not([data-handled])");
-            for (const video of videos) {
-                if (video.dataset.handled) {
-                    continue;
-                }
-                video.dataset.handled = "true";
-                verbose && console.log("[ujs][videoHandler][video]", video);
-
-                const poster = video.getAttribute("poster");
-
-                // The poster image may be already handled (see `_videoPosterHandler()`).
-                const sameMediaBtns = Core._findSameMediaBtns(video, poster);
-                if (sameMediaBtns.some(btn => btn.classList.contains("ujs-video"))) {
-                    continue;
-                }
-                // The poster image could be handled as a regular image.
-                sameMediaBtns.forEach(btn => btn.remove());
-
-                const btn = Btn.createButton({url: poster, isVideo: true});
-                btn.addEventListener("click", Core._videoClickHandler);
-
-                let btnPlace;
-                const videoComponentElem = video.closest(`[data-testid="videoComponent"]`);
-                if (videoComponentElem) {
-                    btnPlace = videoComponentElem.parentElement;
-                } else {
-                    btnPlace = Core._getMediaContainer(video);
-                }
-                btnPlace.dataset.ujsMediaWrapper = "true";
-                btnPlace.append(btn);
-
-                const tweet = Tweet.of(btn);
-                const tweetId = tweet.id;
-                const tweetElem = tweet.elem || btn.closest("article");
-
-                let videoIndex = Core._getNextVideoIndex(tweetElem, tweetId);
-                if (!tweetElem) { // expanded_url
-                    await sleep(10); // to ensure that the History API has changed the location URL
-                    const match = location.pathname.match(/(?<=\/video\/)\d+/);
-                    if (!match) {
-                        Btn.warning({btn, test: "missed match for videoIndex"});
-                        verbose && console.log("[ujs][videoHandler] missed match for videoIndex");
-                    } else {
-                        videoIndex = Number(match[0]) - 1;
-                    }
-                }
-                btn.dataset.videoIndex = String(videoIndex);
-
-                const downloaded = VideoHistory.isDownloaded({tweetId, videoIndex});
-                if (downloaded) {
-                    Btn.alreadyDownloaded(btn);
-                }
-            }
-        }
-
-        static _videoPosterHandler(imgElem, isThumb, btnPlace) {
-            verbose && console.log("[ujs][_thumbVideoHandler][vid]", imgElem);
-
-            // `imagesHandler()` awaits `skipImage()` before it gets here, while `videoHandler()` is called right after it
-            // and usually finishes first. So a button for the same video may already exist (it is not parallelism, just the call order).
-            const sameMediaBtns = Core._findSameMediaBtns(imgElem, imgElem.src);
-            const existedVideoIndex = sameMediaBtns.find(btn => btn.dataset.videoIndex !== undefined)?.dataset.videoIndex;
-            sameMediaBtns.forEach(btn => btn.remove());
-
-            const btn = Btn.createButton({url: imgElem.src, isVideo: true, isThumb});
-            btn.addEventListener("click", Core._videoClickHandler);
-            btnPlace.dataset.ujsMediaWrapper = "true";
-            btnPlace.append(btn);
-
-            const tweet = Tweet.of(btn);
-            const tweetId = tweet.id;
-            const tweetElem = tweet.elem || btn.closest("article");
-            const videoIndex = existedVideoIndex === undefined
-                ? Core._getNextVideoIndex(tweetElem, tweetId)
-                : Number(existedVideoIndex);
-            btn.dataset.videoIndex = String(videoIndex);
-
-            const downloaded = VideoHistory.isDownloaded({tweetId, videoIndex});
-            if (downloaded) {
-                Btn.alreadyDownloaded(btn);
-            }
-        }
-
-        static _multiMediaThumbHandler(imgElem, isThumb, btnPlace, isVideo) {
-            verbose && console.log("[ujs][_multiMediaThumbHandler]", imgElem);
-
-            const btn = Btn.createButton({url: imgElem.src, isVideo, isThumb, isMultiMedia: true});
-            btn.addEventListener("click", Core._multiMediaThumbClickHandler);
-            btnPlace.dataset.ujsMediaWrapper = "true";
-            btnPlace.append(btn);
-
-            let downloaded;
-            const tweetId = Tweet.of(btn).id;
-            if (isVideo) {
-                downloaded = VideoHistory.isDownloaded({tweetId});
-            } else {
-                downloaded = ImageHistory.isDownloaded({
-                    id: tweetId,
-                    url: btn.dataset.url
-                });
-            }
-            if (downloaded) {
-                Btn.alreadyDownloaded(btn);
-            }
-        }
-
-        static async _imageClickHandler(event) {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-
-            const btn = Btn.getBtnElemFromEvent(event);
-            let url = btn.dataset.url;
-
-            const isBanner = url.includes("/profile_banners/");
-            if (isBanner) {
-                return Core._downloadBanner(url, btn);
-            }
-
-            const {id, author} = Tweet.of(btn);
-            verbose && console.log("[ujs][_imageClickHandler]", {id, author});
-
-            try {
-                await Core._downloadPhotoMediaEntry(id, author, url, btn);
-            } catch (err) {
-                throw Btn.error({btn, err, text: "Failed to download the image."});
-            }
+        static async downloadEntry(media, btn) {
+            if (!media.download_url) throw new Error("该媒体没有可用的原图或 MP4 下载地址。");
+            if (media.download_url.includes("/profile_banners/")) return Core._downloadBanner(media.download_url, btn);
+            if (media.type === "video") return Core._downloadVideoMediaEntry(media, btn, media.tweet_id);
+            return Core._downloadPhotoMediaEntry(media.tweet_id, media.screen_name, media.download_url, btn, media);
         }
 
         static async _downloadBanner(url, btn) { // Banner/Background // todo: catch the error // add progress
-            Btn.startDownloading(btn);
-
             const {blob, lastModifiedDate, extension, name} = await fetchResource(url);
             Core._verifyBlob(blob, url);
 
@@ -1022,17 +544,13 @@ function hoistFeatures() {
             } = url.match(/(?<=\/profile_banners\/)(?<id>\d+)\/(?<seconds>\d+)\/(?<res>\d+x\d+)/)?.groups || {};
             // https://pbs.twimg.com/profile_banners/34743251/1596331248/1500x500
 
-            const filename = renderTemplateString(backgroundFilenameTemplate, {
-                username, lastModifiedDate, id, seconds, extension,
-            }).value;
+            const filename = xdl.filename({screen_name: username, tweet_id: "", type: "photo", created_at: Number(seconds) * 1000}, {name, extension, lastModifiedDate});
             downloadBlob(blob, filename, url);
 
-            Btn.markAsDownloaded(btn);
+            return {sample: false};
         }
 
-        static async _downloadPhotoMediaEntry(id, author, url, btn) {
-            Btn.clearState(btn);
-            Btn.startDownloading(btn);
+        static async _downloadPhotoMediaEntry(id, author, url, btn, media = {}) {
             const onProgress = Btn.getOnProgress(btn);
 
             const originals = ["orig", "4096x4096"];
@@ -1069,27 +587,22 @@ function hoistFeatures() {
                     currentUrl = newUrl;
                     try {
                         const result = await fetchResource(newUrl, onProgress);
-                        const status = result.status.toString();
-                        if (!status.startsWith("2")) { // todo: handle any 400 and 500 errors
-                            const urlObj = new URL(newUrl);
-                            const params = urlObj.searchParams;
-                            if (params.get("name") === "orig" && params.get("format") === "jpg") {
-                                params.set("format", "png");
-                                const newPngUrl = urlObj.toString();
-                                const result = await fetchResource(newPngUrl, onProgress);
-                                if (result.status === 404) {
-                                    throw new Error("404");
-                                }
-                                return result;
-                            }
-                        }
                         return result;
                     } catch (err) {
+                        const alternate = new URL(newUrl);
+                        if (err.status === 404 && alternate.searchParams.get("name") === "orig" && alternate.searchParams.get("format") === "jpg") {
+                            alternate.searchParams.set("format", "png");
+                            try {
+                                const result = await fetchResource(alternate.href, onProgress);
+                                currentUrl = alternate.href;
+                                return result;
+                            } catch (_) { /* Continue through the original-size and preview fallbacks. */ }
+                        }
                         if (!originals.length) {
-                            Btn.warning({btn, text: "Original images are not available."});
+                            Btn.warning({btn, text: "原图不可用，正在尝试其他尺寸。"});
                         }
                         if (!samples.length) {
-                            throw Btn.error({btn, err, text: "All fallback URLs are failed.{ffHint}"});
+                            throw Btn.error({btn, err, text: "所有图片尺寸均下载失败。"});
                         }
                     }
                 }
@@ -1098,104 +611,12 @@ function hoistFeatures() {
             Btn.connectionWaiting(btn);
             const {blob, lastModifiedDate, extension, name} = await safeFetchResource(currentUrl);
             Core._verifyBlob(blob, currentUrl); // throws an error for 503 http status code
-            Btn.completeProgress(btn);
 
-            const sampleText = isSample ? "[sample]" : ""; // "[sample]" prefix, when the original image is not available to download
-            const filename = renderTemplateString(imageFilenameTemplate, {
-                author, lastModifiedDate, tweetId: id, name, extension, sampleText,
-            }).value;
+            const filename = xdl.filename({ ...media, screen_name: author, tweet_id: id, type: "photo" }, {name, extension, lastModifiedDate, sample: isSample});
             downloadBlob(blob, filename, currentUrl);
 
-            const downloaded = Btn.isDownloaded(btn);
-            if (!downloaded && !isSample) {
-                await ImageHistory.markDownloaded({id, url: currentUrl});
-            }
-
-            if (btn.dataset.isMultiMedia && !isSample) { // dirty fix
-                const isDownloaded = ImageHistory.isDownloaded({id, url: currentUrl});
-                if (!isDownloaded) {
-                    await ImageHistory.markDownloaded({id, url: currentUrl});
-                }
-            }
-
-            await sleep(125);
-            Btn.resetProgress(btn);
-            Btn.markAsDownloaded(btn);
-        }
-
-        static async _multiMediaThumbClickHandler(event) {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-
-            const btn = Btn.getBtnElemFromEvent(event);
-            Btn.clearState(btn);
-            Btn.startDownloading(btn);
-            const {id} = Tweet.of(btn);
-
-            /** @type {TweetMediaEntry[]} */
-            let medias;
-            try {
-                medias = await API.getTweetMedias(id);
-                medias = medias.filter(mediaEntry => mediaEntry.tweet_id === id);
-            } catch (err) {
-                throw Btn.error({btn, err, text: "API.getTweetMedias failed.{ffHint}"});
-            }
-
-            Btn.resetMediaProgress(btn);
-            const total = medias.length;
-            let downloaded = 0;
-
-            for (const mediaEntry of medias) {
-                Btn.markAsNotDownloaded(btn);
-
-                if (mediaEntry.type === "video") {
-                    await Core._downloadVideoMediaEntry(mediaEntry, btn, id); // todo: catch the error
-                } else { // "photo"
-                    const {screen_name: author,download_url: url, tweet_id: id} = mediaEntry;
-                    await Core._downloadPhotoMediaEntry(id, author, url, btn);
-                }
-
-                downloaded++;
-                Btn.setMediaProgress(btn, downloaded, total);
-
-                await sleep(50);
-            }
-            Btn.markAsDownloaded(btn);
-        }
-
-        static async _videoClickHandler(event) { // todo: parse the URL from HTML for "GIF"s // https://video.twimg.com/tweet_video/12345Abc.mp4
-            event.preventDefault();
-            event.stopImmediatePropagation();
-
-            const btn = Btn.getBtnElemFromEvent(event);
-            Btn.clearState(btn);
-            Btn.startDownloading(btn);
-
-            const {id} = Tweet.of(btn);
-
-            let mediaEntry;
-            try {
-                const medias = await API.getTweetMedias(id);
-                // [note] if `posterUrl` has `searchParams`, it will have no extension at the end of `pathname`.
-                const posterUrl = btn.dataset.url || "";
-                const posterUrlClear = posterUrl ? removeSearchParams(posterUrl) : "";
-                // The media ID from the poster URL is the most reliable way to find the media entry.
-                const posterMediaId = posterUrlClear.match(/\/(?:ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\/(?<mediaId>\d+)/)?.groups.mediaId;
-                mediaEntry = (posterMediaId && medias.find(media => media.media_id === posterMediaId))
-                          || (posterUrlClear && medias.find(media => media.preview_url.startsWith(posterUrlClear)))
-                          || (!posterUrlClear && medias.find(media => media.type === "video"));
-                verbose && console.log("[ujs][_videoClickHandler] mediaEntry", mediaEntry);
-            } catch (err) {
-                throw Btn.error({btn, err, text: "API.getVideoInfo failed.{ffHint}"});
-            }
-
-            try {
-                await Core._downloadVideoMediaEntry(mediaEntry, btn, id);
-            } catch (/** @type Error */ err) {
-                throw Btn.error({btn, err});
-            }
-
-            Btn.markAsDownloaded(btn);
+            if (!isSample) await ImageHistory.markDownloaded({id, url: currentUrl});
+            return {sample: isSample};
         }
 
         static async _downloadVideoMediaEntry(mediaEntry, btn, id /* of original tweet */) {
@@ -1203,7 +624,6 @@ function hoistFeatures() {
                 throw new Error("No mediaEntry found");
             }
             const {
-                screen_name:  author,
                 tweet_id:     videoTweetId,
                 download_url: url,
                 type_index:   videoIndex,
@@ -1225,35 +645,16 @@ function hoistFeatures() {
             Btn.connectionWaiting(btn);
             const {blob, lastModifiedDate, extension, name} = await fetchResourceErrWrap(url, onProgress);
             Core._verifyBlob(blob, url);
-            Btn.completeProgress(btn);
 
-            const filename = renderTemplateString(videoFilenameTemplate, {
-                author, lastModifiedDate, tweetId: videoTweetId, name, extension,
-            }).value;
+            const filename = xdl.filename(mediaEntry, {name, extension, lastModifiedDate});
             downloadBlob(blob, filename, url);
 
-            const downloaded = Btn.isDownloaded(btn);
-            if (!downloaded) {
-                await VideoHistory.markDownloaded({tweetId: videoTweetId, videoIndex});
-                if (videoTweetId !== id) { // if QRT // note: a new QRT tweet will not be marked // todo: keep poster url
-                    await VideoHistory.markDownloaded({tweetId: id, videoIndex});
-                }
-            }
-            if (btn.dataset.isMultiMedia) { // dirty fix
-                const isDownloaded = VideoHistory.isDownloaded({tweetId: videoTweetId, videoIndex});
-                if (!isDownloaded) {
-                    await VideoHistory.markDownloaded({tweetId: videoTweetId, videoIndex});
-                    if (videoTweetId !== id) { // if QRT
-                        await VideoHistory.markDownloaded({tweetId: id, videoIndex});
-                    }
-                }
-            }
-
-            await sleep(125);
-            Btn.resetProgress(btn);
+            await VideoHistory.markDownloaded({tweetId: videoTweetId, videoIndex});
+            return {sample: false};
         }
 
         static _verifyBlob(blob, url) {
+            if (blob.type && !/^(image|video)\//.test(blob.type)) throw new Error("服务器未返回图片或视频：" + url);
             if (!blob.size) {
                 throw new Error("Zero size blob: " + url);
             }
@@ -1680,111 +1081,6 @@ function getUserScriptCSS() {
     margin-right: ${scrollbarWidth}px;
 }
 
-.ujs-show-on-hover:hover {
-    opacity: 1;
-    transition: opacity 1s ease-out 0.1s;
-}
-.ujs-show-on-hover {
-    opacity: 0;
-    transition: opacity 0.5s ease-out;
-}
-
-:root {
-    --ujs-shadow-1: linear-gradient(to top, rgba(0,0,0,0.15), rgba(0,0,0,0.05));
-    --ujs-shadow-2: linear-gradient(to top, rgba(0,0,0,0.25), rgba(0,0,0,0.05));
-    --ujs-shadow-3: linear-gradient(to top, rgba(0,0,0,0.45), rgba(0,0,0,0.15));
-    --ujs-shadow-4: linear-gradient(to top, rgba(0,0,0,0.55), rgba(0,0,0,0.25));
-    --ujs-red:   #e0245e;
-    --ujs-blue:  #1da1f2;
-    --ujs-green: #4caf50;
-    --ujs-gray:  #c2cbd0;
-    --ujs-error: white;
-}
-
-.ujs-progress {
-  background-image: linear-gradient(to right, var(--ujs-green) var(--progress), transparent 0%);
-}
-
-.ujs-shadow {
-  background-image: var(--ujs-shadow-1);
-}
-.ujs-btn-download:hover .ujs-hover {
-  background-image: var(--ujs-shadow-2);
-}
-.ujs-btn-download.ujs-downloading .ujs-shadow {
-  background-image: var(--ujs-shadow-3);
-}
-.ujs-btn-download:active .ujs-shadow {
-  background-image: var(--ujs-shadow-4);
-}
-
-.ujs-btn-download.ujs-downloaded.ujs-recently-downloaded {
-    opacity: 0;
-}
-
-/* The new Twitter's DOM has no role="article" and no data-testid attributes. */
-article:hover .ujs-btn-download,
-li:hover .ujs-btn-download,
-[data-href*="/status/"]:hover .ujs-btn-download,
-li[role="listitem"]:hover .ujs-btn-download,
-div[aria-label="${labelText}"]:hover .ujs-btn-download,
-[data-ujs-media-wrapper]:hover > .ujs-btn-download,
-.ujs-btn-download:hover {
-    opacity: 1;
-}
-.ujs-btn-download.ujs-downloaded {
-    opacity: 1;
-}
-.ujs-btn-download.ujs-downloading {
-    opacity: 1;
-}
-
-.ujs-btn-download {
-  cursor: pointer;
-  top: 0.5em;
-  left: 0.5em;
-  position: absolute;
-  opacity: 0;
-}
-.ujs-btn-common {
-  width: 33px;
-  height: 33px;
-  border-radius: 0.3em;
-  top: 0;
-  position: absolute;
-  border: 1px solid var(--ujs-gray);
-  ${settings.addBorder ? "border: 2px solid white;" : "border-color: var(--ujs-gray);"}
-}
-.ujs-not-downloaded .ujs-btn-background {
-  background: var(--ujs-red);
-}
-
-.ujs-already-downloaded .ujs-btn-background {
-  background: var(--ujs-blue);
-}
-
-.ujs-btn-done {
-  box-shadow: 0 0 6px var(--ujs-green);
-}
-.ujs-btn-error {
-  box-shadow: 0 0 6px var(--ujs-red);
-}
-
-.ujs-downloaded .ujs-btn-background {
-  background: var(--ujs-green);
-}
-
-.ujs-error .ujs-btn-background {
-  background: var(--ujs-error);
-}
-
-.ujs-btn-error-text {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: black;
-  font-size: 100%;
-}
 .ujs-modal-settings fieldset {
     border: 1px solid grey;
     margin: 1px;
@@ -1812,30 +1108,6 @@ div[aria-label="${labelText}"]:hover .ujs-btn-download,
     background-color: #DDD;
 }
 
-
-.ujs-btn-download[data-is-multi-media] .ujs-dot {
-    position: absolute;
-    width: 6px;
-    height: 6px;
-    background: rgba(255, 255, 255, 0.5) linear-gradient(to right, white var(--media-progress), transparent 0%);
-    border-radius: 25%;
-
-    bottom: 3px;
-    right: 3px;
-}
-.ujs-btn-download[data-is-multi-media] .ujs-dot.ujs-back {
-    bottom: 4px;
-    right: 1px;
-
-    background: transparent;
-    border-top:   1px solid rgba(255, 255, 255, 0.5);
-    border-right: 1px solid rgba(255, 255, 255, 0.5);
-}
-
-.ujs-btn-download[data-is-multi-media] .ujs-dot[style="--media-progress: 100%;"] + .ujs-back {
-    border-top:   1px solid white;
-    border-right: 1px solid white;
-}
 
 `;
     return cssText.trimStart();
@@ -1895,117 +1167,11 @@ function getLanguageConstants() { // todo: "de", "fr"
     }
 }
 
-// --- Twitter.Tweet --- //
-function hoistTweet() {
-    class Tweet {
-        constructor({elem, url}) {
-            this.elem = elem || null;
-            if (url) {
-                this.url = url;
-            } else {
-                this.url = Tweet.getUrl(elem);
-            }
-        }
-
-        // QRT photo (only!) has a link to the original tweet https://x.com/User/status/1234567890/photo/1
-        // Since 2026.11 Twitter has no `data-testid` attributes and no `role="article"`.
-        // A tweet is wrapped in `div[role="link"][data-href="/User/status/123"]`.
-        static of(innerElem) {
-            const elem = innerElem.closest(`article`) || innerElem.closest(`[data-testid="tweet"]`);
-            const url = Tweet.getMediaTweetUrl(innerElem);
-            if (url) {
-                return new Tweet({url, elem});
-            }
-            if (!elem) { // === null // opened image or bg image
-                verbose && console.log("[ujs][Tweet.of]", "No-tweet elem");
-            }
-            return new Tweet({elem});
-        }
-
-        /**
-         * Returns the URL of the tweet that owns the media element.
-         * The media of a quoted tweet has a link to the quoted tweet inside its media container.
-         * @param {HTMLElement} innerElem
-         * @returns {string | null}
-         */
-        static getMediaTweetUrl(innerElem) {
-            // Old DOM: the media is inside a link to the original tweet.
-            const anchor = innerElem.closest(`a[href*="/status/"]`);
-            if (anchor) {
-                return anchor.href;
-            }
-
-            // New DOM: the link to the tweet is a sibling (an overlay) inside the media container.
-            // Only the direct children are checked. A deep search can find a link of a quoted tweet
-            // for the media of the main tweet, and the API response for the quoted tweet has no media of the main one.
-            let node = innerElem.parentElement;
-            for (let depth = 0; node && depth < 8; depth++, node = node.parentElement) {
-                const link = node.querySelector(`:scope > a[href*="/status/"]`);
-                if (link) {
-                    return link.href;
-                }
-                if (node.matches(`article`)) {
-                    break;
-                }
-            }
-
-            const wrapper = innerElem.closest(`[data-href*="/status/"]`);
-            if (wrapper) {
-                return new URL(wrapper.getAttribute("data-href"), location.origin).href;
-            }
-
-            if (location.pathname.includes("/status/")) {
-                return location.href;
-            }
-
-            return null;
-        }
-
-        static getUrl(elem) {
-            if (!elem) {
-                verbose && console.log("[ujs][Tweet.getUrl]", "Opened full screen image");
-                return location.href;
-            }
-
-            const wrapper = elem.closest(`[data-href*="/status/"]`);
-            if (wrapper) {
-                return new URL(wrapper.getAttribute("data-href"), location.origin).href;
-            }
-
-            const tweetAnchor = [...elem.querySelectorAll(`a[href*="/status/"]`)].find(el => {
-                return el.querySelector(`time`) || el.childNodes[0]?.nodeName === "TIME";
-            });
-            if (tweetAnchor) {
-                verbose && console.log("[ujs][Tweet.getUrl]", "Quoted/Re Tweet");
-                return tweetAnchor.href;
-            }
-
-            const anyTweetAnchor = elem.querySelector(`a[href*="/status/"]`);
-            if (anyTweetAnchor) {
-                return anyTweetAnchor.href;
-            }
-
-            verbose && console.log("[ujs][Tweet.getUrl]", "Unreachable"); // Is it used?
-            return location.href;
-        }
-
-        get author() {
-            return this.url.match(/(?<=(twitter|x)\.com\/).+?(?=\/)/)?.[0];
-        }
-
-        get id() {
-            return this.url.match(/(?<=\/status\/)\d+/)?.[0];
-        }
-    }
-
-    return Tweet;
-}
-
 // --- Twitter.API --- //
 function hoistAPI() {
     class API {
         static guestToken = getCookie("gt");
-        static csrfToken  = getCookie("ct0");  // todo: lazy — not available at the first run
+        static get csrfToken() { return getCookie("ct0"); }  // todo: lazy — not available at the first run
         // Guest/Suspended account Bearer token
         static guestAuthorization = "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA";
 
@@ -2043,11 +1209,11 @@ function hoistAPI() {
             }
         }
 
-        static async apiRequest(url) {
+        static async apiRequest(url, {fresh = false} = {}) {
             const _url = url.toString();
             verbose && console.log("[ujs][apiRequest]", _url);
 
-            if (API.requestCache.has(_url)) {
+            if (!fresh && API.requestCache.has(_url)) {
                 verbose && console.log("[ujs][apiRequest] Use cached API request", _url);
                 return API.requestCache.get(_url);
             }
@@ -2064,7 +1230,7 @@ function hoistAPI() {
 
             const headers = new Headers({
                 authorization,
-                "x-csrf-token": API.csrfToken,
+                ...(API.csrfToken ? {"x-csrf-token": API.csrfToken} : {}),
                 "x-twitter-client-language": "en",
                 "x-twitter-active-user": "yes",
              // "x-client-transaction-id": "", // todo?
@@ -2079,6 +1245,7 @@ function hoistAPI() {
             let json;
             try {
                 const response = await fetch(_url, {headers});
+                if (!response.ok) throw new Error(`媒体接口 HTTP ${response.status}${response.status === 429 ? "：请求过于频繁，请稍后重试。" : "：请检查登录状态后重试。"}`);
                 json = await response.json();
                 if (response.ok) {
                     verbose && console.log("[ujs][apiRequest]", "Cache API request", _url);
@@ -2095,6 +1262,65 @@ function hoistAPI() {
             // 429 - [{code: 88, message: "Rate limit exceeded"}] — for suspended accounts
 
             return json;
+        }
+
+        // Current Jetfuel operation IDs and transaction helper, verified against the
+        // deployed client on 2026-12-10. Run the helper in the page's module realm so
+        // it reuses X's initialized transaction generator instead of rebuilding it.
+        static interactionTransaction(url) {
+            return new Promise((resolve, reject) => {
+                const eventName = "xdl-transaction-" + crypto.randomUUID();
+                const script = document.createElement("script");
+                script.type = "module";
+                script.nonce = [...document.scripts].find(node => node.nonce)?.nonce || "";
+                const finish = (error, value) => {
+                    clearTimeout(timer); document.removeEventListener(eventName, receive); script.remove();
+                    error ? reject(error) : resolve(value);
+                };
+                const receive = event => {
+                    try {
+                        const value = JSON.parse(event.detail);
+                        if (value.error || typeof value.transaction !== "string" || !value.transaction || atob(value.transaction).startsWith("e:"))
+                            throw new Error("无法取得 X 的请求校验信息，请刷新页面后重试");
+                        finish(null, value.transaction);
+                    } catch (error) { finish(error); }
+                };
+                document.addEventListener(eventName, receive);
+                const timer = setTimeout(() => finish(new Error("X 请求校验信息获取超时，请刷新页面后重试")), 5000);
+                script.textContent = `try {
+                    const client = await import("https://abs.twimg.com/x-web/x-web/assets/Dl5LCJnr.js");
+                    const transaction = await client.nf(new URL(${JSON.stringify(url)}), "POST", () => true);
+                    document.dispatchEvent(new CustomEvent(${JSON.stringify(eventName)}, {detail: JSON.stringify({transaction})}));
+                } catch { document.dispatchEvent(new CustomEvent(${JSON.stringify(eventName)}, {detail: JSON.stringify({error: true})})); }`;
+                document.head.append(script);
+            });
+        }
+
+        static async interact(tweetId, action) {
+            if (!["like", "repost"].includes(action)) throw new Error("未知互动方式");
+            if (!API.csrfToken) throw new Error("自动互动需要登录 X");
+            const stateURL = API.createTweetJsonEndpointUrlByRestId(tweetId);
+            const json = await API.apiRequest(stateURL, {fresh: true});
+            if (!json?.data?.tweetResult?.result || json.errors?.length) throw new Error(json.errors?.[0]?.message || "无法确认推文互动状态");
+            const {tweetResult, tweetLegacy} = API.parseTweetJsonFrom_TweetResultByRestId(json, tweetId);
+            const field = action === "like" ? "favorited" : "retweeted";
+            if (tweetResult.rest_id !== tweetId || typeof tweetLegacy?.[field] !== "boolean") throw new Error("无法确认推文互动状态");
+            if (tweetLegacy[field]) return "已操作，跳过";
+            const [queryId, operation] = action === "like" ? ["gWHQmsY1Atd_XuOoMR2v5A", "FavoriteTweet"] : ["lBRHQaQKWQwF0eaGzH209w", "CreateRetweet"];
+            const url = new URL(`/i/api/graphql/${queryId}/${operation}`, location.origin).href;
+            const transaction = await API.interactionTransaction(url);
+            const response = await fetch(url, {method: "POST", credentials: "include", headers: {
+                authorization: API.guestAuthorization, "x-csrf-token": API.csrfToken,
+                "x-twitter-auth-type": "OAuth2Session", "x-twitter-active-user": "yes",
+                "x-twitter-client-language": "en", "x-client-transaction-id": transaction, "content-type": "application/json"
+            }, body: JSON.stringify({queryId, variables: {tweetId, engagementRequest: null}})});
+            if (!response.ok) throw new Error(`互动接口 HTTP ${response.status}`);
+            const result = await response.json();
+            if (result.errors?.length) throw new Error(result.errors[0].message || "X 拒绝了互动请求");
+            const confirmed = action === "like" ? result.data?.favorite_tweet === "Done" : result.data?.create_retweet?.retweet_results?.result?.rest_id;
+            if (!confirmed) throw new Error("X 未返回互动成功结果");
+            API.requestCache.delete(stateURL);
+            return "已提交；最终状态以 X 页面为准";
         }
 
         /** return {tweetResult, tweetLegacy, tweetUser} */
@@ -2180,9 +1406,9 @@ function hoistAPI() {
                 let download_url;
                 if (media.video_info) {
                     const videoInfo = media.video_info.variants
-                        .filter(el => el.bitrate !== undefined) // if content_type: "application/x-mpegURL" // .m3u8
-                        .reduce((acc, cur) => cur.bitrate > acc.bitrate ? cur : acc);
-                    download_url = videoInfo.url;
+                        .filter(el => el.content_type === "video/mp4")
+                        .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+                    download_url = videoInfo?.url;
                 } else {
                     if (media.media_url_https.includes("?format=")) {
                         download_url = media.media_url_https;
@@ -2208,13 +1434,15 @@ function hoistAPI() {
                 const expanded_url       = media.expanded_url; // "https://twitter.com/kreamu/status/1687962620173733890/video/1"
                 const short_expanded_url = media.display_url;  // "pic.twitter.com/KeXR8T910R"
                 const short_tweet_url    = media.url;          // "https://t.co/KeXR8T910R"
-                const tweet_text = tweetLegacy.full_text       // "Tracer providing some In-flight entertainment https://t.co/KeXR8T910R"
+                const tweet_text = (tweetResult.note_tweet?.note_tweet_results?.result?.text || tweetLegacy.full_text || "")
                                               .replace(` ${media.url}`, "");
 
                 // {screen_name, tweet_id, download_url, preview_url, type_index}
                 /** @type {TweetMediaEntry} */
                 const mediaEntry = {
                     screen_name, tweet_id,
+                    display_name: tweetUser.legacy.name || screen_name,
+                    created_at: tweetLegacy.created_at,
                     download_url, type, type_original, index,
                     type_index, type_index_original,
                     preview_url, media_id, media_key,
@@ -2259,6 +1487,7 @@ function hoistAPI() {
             verbose && console.log("[ujs][getTweetMedias]", json, JSON.stringify(json));
 
          // const {tweetResult, tweetLegacy, tweetUser} = API.parseTweetJsonFrom_TweetDetail(json, tweetId); // [old] used before 2025.04
+            if (!json?.data?.tweetResult?.result) throw new Error(json?.errors?.[0]?.message || "媒体接口未返回推文数据，请确认推文可访问。");
             const {tweetResult, tweetLegacy, tweetUser} = API.parseTweetJsonFrom_TweetResultByRestId(json, tweetId);
 
             let result = API.parseTweetLegacyMedias(tweetResult, tweetLegacy, tweetUser);
@@ -2708,11 +1937,12 @@ function getUtils({verbose}) {
             let response = await fetch(url, {
                 // cache: "force-cache",
             });
+            if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}: ${url}`), {status: response.status});
             const lastModifiedDateSeconds = response.headers.get("last-modified");
             const contentType = response.headers.get("content-type");
 
-            const lastModifiedDate = formatDate(lastModifiedDateSeconds, datePattern);
-            const extension = contentType ? extensionFromMime(contentType) : null;
+            const lastModifiedDate = lastModifiedDateSeconds || "";
+            const extension = contentType ? extensionFromMime(contentType.split(";")[0]) : (new URL(url).searchParams.get("format") || new URL(url).pathname.match(/\.(jpg|png|webp|gif|mp4)$/i)?.[1]);
 
             if (onProgress) {
                 response = await responseProgressProxy(response, onProgress);
@@ -3021,34 +2251,6 @@ function getUtils({verbose}) {
             : "";
     }
 
-    function removeSearchParams(url) {
-        const urlObj = new URL(url);
-        const keys = []; // FF + VM fix // Instead of [...urlObj.searchParams.keys()]
-        urlObj.searchParams.forEach((v, k) => { keys.push(k); });
-        for (const key of keys) {
-            urlObj.searchParams.delete(key);
-        }
-        return urlObj.toString();
-    }
-
-    /**
-     * @param {string} template
-     * @param {Record<string, any>} props
-     * @returns {{value: string, hasUndefined: boolean}}
-     */
-    function renderTemplateString(template, props) {
-        let hasUndefined = false;
-        const value = template.replaceAll(/{[^{}]+?}/g, (match, index, string) => {
-            const key = match.slice(1, -1);
-            const propValue = props[key];
-            if (propValue === undefined) {
-                hasUndefined = true;
-            }
-            return propValue;
-        });
-        return {value, hasUndefined};
-    }
-
     /**
      * Formats bytes mostly like Windows does,
      * but in some rare cases the result is different.
@@ -3108,11 +2310,840 @@ function getUtils({verbose}) {
         isFirefox,
         isFirefoxUserscriptContext,
         getBrowserName,
-        removeSearchParams,
-        renderTemplateString,
         formatSizeWinLike,
     }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // ---------------------------------------------------------------------------------------------------------------------
+
+// Local fork: UI and naming settings. Media parsing and downloading above derive from AlttiRi's GPL-3.0 script.
+function createNamingRules() {
+    const defaults = {template: "{author}_{date}_{tweetId}_{index}", separate: false,
+        imageTemplate: "{author}_{date}_{tweetId}_{index}", videoTemplate: "{author}_{date}_{tweetId}_{index}",
+        dateFormat: "YYYY-MM-DD", timezone: "local", textLength: 60};
+    const tokens = ["author", "displayName", "tweetId", "date", "downloadDate", "mediaDate", "index", "type", "original", "text"];
+    function validate(config) {
+        for (const key of config.separate ? ["imageTemplate", "videoTemplate"] : ["template"]) {
+            const template = config[key] || "";
+            const unknown = [...template.matchAll(/\{([^{}]*)\}/g)].map(match => match[1]).filter(key => !tokens.includes(key));
+            if (unknown.length) return `未知变量：${[...new Set(unknown)].join("、")}`;
+            if (/[{}]/.test(template.replace(/\{[^{}]*\}/g, ""))) return "模板中的花括号不完整。";
+        }
+        if (!/^(?:YYYY|YY|MM|DD|hh|mm|ss|[-_. ])+$/.test(config.dateFormat)) return "日期格式支持 YYYY、YY、MM、DD、hh、mm、ss，以及 - _ . 和空格。";
+        return "";
+    }
+    function timestamp(media) {
+        const explicit = media.created_at == null ? NaN : new Date(media.created_at).getTime();
+        if (Number.isFinite(explicit)) return explicit;
+        if (/^\d{15,}$/.test(media.tweet_id || "")) return Number((BigInt(media.tweet_id) >> 22n) + 1288834974657n);
+        return NaN;
+    }
+    function date(value, config) {
+        if (value === "" || value == null || !Number.isFinite(new Date(value).getTime())) return "";
+        return formatDate(value, config.dateFormat, config.timezone === "utc");
+    }
+    function clean(value) {
+        return String(value).normalize("NFC").replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, "_")
+            .replace(/\s+/g, " ").replace(/^[. ]+|[. ]+$/g, "");
+    }
+    function filename(media, resource, config) {
+        const template = (config.separate ? config[media.type === "video" ? "videoTemplate" : "imageTemplate"] : config.template).trim() || defaults.template;
+        const extension = /^(jpg|jpeg|png|webp|gif|avif|mp4|mov)$/i.test(resource.extension || "") ? resource.extension.toLowerCase().replace(/^jpeg$/, "jpg") : (media.type === "video" ? "mp4" : "jpg");
+        const values = {author: media.screen_name || "unknown", displayName: media.display_name || media.screen_name || "unknown",
+            tweetId: media.tweet_id || "", date: date(timestamp(media), config), downloadDate: date(new Date(), config),
+            mediaDate: date(resource.lastModifiedDate, config), index: String((media.index ?? 0) + 1).padStart(2, "0"),
+            type: media.type_original === "animated_gif" ? "gif" : media.type === "video" ? "video" : "image",
+            original: resource.name || media.media_id || "media", text: [...(media.tweet_text || "")].slice(0, config.textLength).join("")};
+        // Limit variable fields, keeping fixed identity fields and the automatically appended suffix intact.
+        let budget = 120;
+        let stem;
+        const suffix = (media.total > 1 && !template.includes("{index}") ? `_${values.index}` : "") + (resource.sample ? "_[sample]" : "");
+        do {
+            stem = clean(template.replace(/\{([^{}]+)\}/g, (_, key) => {
+                const value = clean(values[key] ?? "");
+                return ["text", "displayName", "original", "author"].includes(key) ? [...value].slice(0, budget).join("") : value;
+            }));
+            budget = Math.floor(budget / 2);
+        } while (stem.length + suffix.length > 200 && budget > 0);
+        if (!stem) stem = clean(`${values.author}_${values.tweetId || values.original}_${values.index}`);
+        if (stem.length + suffix.length > 200) stem = clean(`${values.author.slice(0, 40)}_${values.tweetId || values.original.slice(0, 100)}_${values.index}`);
+        if (/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(stem)) stem = "_" + stem;
+        return stem + suffix + "." + extension;
+    }
+    return {defaults, tokens, validate, filename};
+}
+
+// Browse the native filtered grid through its own media links; leave X's
+// horizontal multi-image pager and router/history behavior in control.
+function createMediaNavigation() {
+    const linkSelector = 'a[href*="/status/"][href*="/photo/"],a[href*="/status/"][href*="/video/"]';
+    const mediaPath = /^\/([^/]+)\/status\/(\d+)\/(?:photo|video)\/\d+\/?$/;
+    let context, view, pending, timer, lastPath, scheduled = false, gridChanged = false;
+    function route() { return location.pathname.match(mediaPath); }
+    function collect(list) {
+        const seen = new Set();
+        return [...list.querySelectorAll(linkSelector)].filter(link => {
+            const item = link.closest('[role="listitem"]');
+            return item?.parentElement === list && !link.closest('article,[role="dialog"],.xdl-owned');
+        }).flatMap(link => {
+            const url = new URL(link.href, location.href), match = url.pathname.match(mediaPath);
+            if (!match || seen.has(match[2])) return [];
+            seen.add(match[2]);
+            return [{id: match[2], href: url.pathname}];
+        });
+    }
+    function capture(list) {
+        const batch = collect(list);
+        if (!batch.length) return;
+        const key = location.pathname + location.search;
+        if (!context || context.key !== key) context = {key, list, items: batch};
+        else { context.list = list; merge(batch); }
+    }
+    function merge(batch) {
+        const known = new Map(context.items.map(item => [item.id, item]));
+        const before = new Map();
+        let added = [];
+        for (const entry of batch) {
+            const old = known.get(entry.id);
+            if (!old) { added.push(entry); continue; }
+            old.href = entry.href;
+            if (added.length) { before.set(old.id, added); added = []; }
+        }
+        if (before.size || added.length) context.items = context.items.flatMap(item => [...(before.get(item.id) || []), item]).concat(added);
+    }
+    function stop(message = "") {
+        clearTimeout(timer); pending = null;
+        if (view) { view.note.textContent = message; update(); }
+    }
+    function update() {
+        if (!view) return;
+        const index = context?.items.findIndex(item => item.id === route()?.[2]) ?? -1;
+        view.previous.disabled = Boolean(pending) || index <= 0;
+        view.next.disabled = Boolean(pending) || index < 0;
+        view.controls.setAttribute("aria-busy", String(Boolean(pending)));
+    }
+    function nativeLink(id) {
+        return [...(context?.list?.querySelectorAll(linkSelector) || [])].find(link => new URL(link.href).pathname.match(mediaPath)?.[2] === id);
+    }
+    function advance() {
+        if (!pending || !view) return;
+        const current = route()?.[2];
+        if (pending.target && current === pending.target) { stop(); return; }
+        if (current !== pending.from) { stop(); return; }
+        const index = context.items.findIndex(item => item.id === pending.from);
+        const target = context.items[index + pending.step];
+        if (!target) return;
+        const link = nativeLink(target.id);
+        if (!link) { stop("该推文暂未挂载，请返回媒体网格载入后继续"); return; }
+        if (pending.target) return;
+        pending.target = target.id;
+        // Programmatic native link clicks retain the background filter and X's
+        // modal-close route, unlike assigning location or fabricating router state.
+        link.click();
+    }
+    function move(step) {
+        if (!view || pending) return;
+        const id = route()?.[2], index = context.items.findIndex(item => item.id === id);
+        if (index < 0 || index + step < 0) return;
+        view.note.textContent = "";
+        pending = {from: id, step}; update();
+        timer = setTimeout(() => stop(pending?.target ? "切换未完成，请重试" : "已到当前已载入列表末尾"), 6000);
+        if (!context.items[index + step]) {
+            view.note.textContent = "正在载入更早的媒体推文…";
+            context.list?.lastElementChild?.scrollIntoView({block: "end"});
+        }
+        advance();
+    }
+    function refresh(scope = document, readGrid = true) {
+        lastPath = location.pathname;
+        if (/\/media\/?$/.test(location.pathname)) {
+            if (context && context.key !== location.pathname + location.search) { stop(); context = null; }
+            if (readGrid || !context) {
+                const lists = new Set();
+                const nearest = scope.nodeType === 1 && scope.closest('[role="list"]');
+                if (nearest) lists.add(nearest);
+                scope.querySelectorAll?.('[role="list"]').forEach(list => lists.add(list));
+                for (const list of lists) if (collect(list).length) { capture(list); break; }
+            }
+        } else if (readGrid && context?.list.isConnected) {
+            merge(collect(context.list));
+        }
+        const match = route();
+        const root = match && context?.items.some(item => item.id === match[2]) &&
+            [...document.querySelectorAll('[role="dialog"]')].find(node => !node.closest(".xdl-owned") && node.querySelector('img[src*="pbs.twimg.com/media/"],video'));
+        if (!root) {
+            if (view) { view.controls.remove(); view = null; }
+            clearTimeout(timer); pending = null;
+            if (!match && !/\/media\/?$/.test(location.pathname)) context = null;
+            return;
+        }
+        if (view?.root !== root || !view.controls.isConnected) {
+            view?.controls.remove();
+            const controls = document.createElement("div");
+            controls.className = "xdl-browse xdl-owned";
+            controls.setAttribute("role", "group"); controls.setAttribute("aria-label", "按媒体网格顺序切换推文");
+            function arrow(step, label, path) {
+                const button = document.createElement("button"); button.type = "button";
+                button.className = "xdl-browse-button"; button.title = label; button.setAttribute("aria-label", label);
+                button.setAttribute("aria-keyshortcuts", step < 0 ? "ArrowUp" : "ArrowDown");
+                button.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
+                button.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); move(step); });
+                controls.append(button); return button;
+            }
+            const previous = arrow(-1, "上一条媒体推文（↑，更新）", "m6 14 6-6 6 6");
+            const next = arrow(1, "下一条媒体推文（↓，更早）", "m6 10 6 6 6-6");
+            const note = document.createElement("span"); note.className = "xdl-browse-note";
+            note.setAttribute("role", "status"); controls.append(note);
+            controls.addEventListener("pointerdown", event => event.stopPropagation());
+            root.append(controls); view = {root, controls, previous, next, note};
+        }
+        advance(); update();
+    }
+    function queue(readGrid = false) {
+        gridChanged ||= readGrid;
+        if (scheduled) return;
+        scheduled = true;
+        queueMicrotask(() => { scheduled = false; const read = gridChanged; gridChanged = false; refresh(document, read); });
+    }
+    function changed(changes) {
+        if (!context && !/\/media\/?$/.test(location.pathname)) return;
+        const gridPage = /\/media\/?$/.test(location.pathname);
+        let readGrid = false, viewerChanged = false;
+        for (const change of changes) {
+            const target = change.target.nodeType === 1 ? change.target : change.target.parentElement;
+            if (target?.closest(".xdl-owned")) continue;
+            readGrid ||= Boolean(context?.list.contains(target) || gridPage && !target?.closest('[role="dialog"]') &&
+                (target?.closest('[role="list"]') || [...change.addedNodes].some(node => node.nodeType === 1 && (node.matches('[role="list"]') || node.querySelector('[role="list"]')))));
+            viewerChanged ||= lastPath !== location.pathname || Boolean(route()) && (!view?.root.isConnected || !view.controls.isConnected);
+        }
+        if (readGrid || viewerChanged) queue(readGrid);
+    }
+    document.addEventListener("click", event => {
+        if (!/\/media\/?$/.test(location.pathname) || event.target.closest(".xdl-owned")) return;
+        const list = event.target.closest('[role="listitem"]')?.parentElement;
+        if (list?.matches('[role="list"]')) capture(list);
+    }, true);
+    window.addEventListener("popstate", () => queue());
+    window.addEventListener("keydown", event => {
+        if (!["ArrowUp", "ArrowDown"].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing || event.defaultPrevented) return;
+        if (!view?.controls.isConnected || !route() || event.target.isContentEditable || event.target.closest?.('input,textarea,select,[role="textbox"]') ||
+            document.querySelector('dialog[open],.xdl-menu') || [...document.querySelectorAll('[role="menu"],[role="dialog"]')].some(node => node !== view.root && node.getClientRects().length && !node.contains(view.root))) return;
+        event.preventDefault(); event.stopImmediatePropagation();
+        if (!event.repeat) move(event.key === "ArrowUp" ? -1 : 1);
+    }, true);
+    return {scan: refresh, changed};
+}
+
+async function createXDownload() {
+    const naming = createNamingRules();
+    const storageKey = "xdownload-naming-v1";
+    let config = {...naming.defaults, ...await GM.getValue(storageKey, {})};
+    if (naming.validate(config)) config = {...naming.defaults};
+    const behaviorKey = "xdownload-behavior-v1";
+    const behaviorDefaults = {enabled: false, action: "like"};
+    let behavior = {...behaviorDefaults, ...await GM.getValue(behaviorKey, {})};
+    behavior.enabled = behavior.enabled === true;
+    if (!["like", "repost"].includes(behavior.action)) behavior.action = "like";
+    const rootSelector = 'article,[data-testid="tweet"],[data-href*="/status/"],[role="dialog"],li[role="listitem"]';
+    const mediaSelector = 'img[src*="pbs.twimg.com/media/"],img[src*="ext_tw_video_thumb/"],img[src*="amplify_video_thumb/"],img[src*="tweet_video_thumb/"],img[src*="/profile_banners/"],video';
+    const states = new WeakMap();
+    const groupStates = new WeakMap();
+    const requests = new Map();
+    const running = new Map();
+    const interactions = new Map();
+    const pending = new Set();
+    let scheduled = false;
+    let settingsDialog;
+    let behaviorDialog;
+    let openMenu;
+    const mediaNavigation = createMediaNavigation();
+    const icons = {
+        download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>',
+        check: '<path d="m5 12 4 4L19 6"/>',
+        error: '<path d="M12 4v9m0 4v1"/><circle cx="12" cy="12" r="10"/>',
+        busy: '<path d="M20 12a8 8 0 1 1-3-6m0-3v4h4"/>',
+        chevron: '<path d="m7 10 5 5 5-5"/>'
+    };
+    function icon(name) { return `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`; }
+    function element(tag, className, text) {
+        const node = document.createElement(tag);
+        node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+    }
+    function button(label, handler, className = "xdl-button") {
+        const node = element("button", className);
+        node.type = "button";
+        node.title = label;
+        node.setAttribute("aria-label", label);
+        node.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); handler(event); });
+        return node;
+    }
+    function postPermalink(root) {
+        const href = root.getAttribute("data-href") || (root.matches("a[href]") ? root.href : "");
+        if (/\/status\/\d+/.test(href)) return href;
+        const links = [...root.querySelectorAll('a[href*="/status/"]')].filter(link => link.closest(rootSelector) === root);
+        // Jetfuel dates are ordinary permalink anchors, without a <time> element.
+        return (links.find(link => link.querySelector("time")) || links.find(link => /\/status\/\d+\/?$/.test(link.pathname)))?.href || "";
+    }
+    function rootId(root) { return postPermalink(root).match(/\/status\/(\d+)/)?.[1] || null; }
+    function control(node) {
+        return node.matches("button,[role='button']") ? node : node.querySelector("button,[role='button']") || node;
+    }
+    function ownRoot(node) {
+        let root = node?.closest?.(rootSelector);
+        if (!root) return null;
+        const id = rootId(root);
+        // X can wrap one post in an article, a status-link container and media list items.
+        // They share one UI state; a quoted post with a different ID remains independent.
+        if (id) {
+            let parent = root.parentElement?.closest(rootSelector);
+            while (parent && rootId(parent) === id) {
+                root = parent;
+                parent = root.parentElement?.closest(rootSelector);
+            }
+        }
+        return root;
+    }
+    function identity(root) {
+        const banner = root.querySelector('img[src*="/profile_banners/"]');
+        if (banner && !root.matches(rootSelector)) return {id: `banner:${new URL(banner.src).pathname}`, author: location.pathname.split("/")[1], banner: true};
+        const link = postPermalink(root) || (root.getAttribute("role") === "dialog" && location.pathname.includes("/status/") ? location.href : "");
+        const fallback = root.querySelector('a[href*="/status/"]')?.href || (location.pathname.includes("/status/") ? location.href : "");
+        const match = (link || fallback).match(/\/([^/]+)\/status\/(\d+)/);
+        return match ? {id: match[2], author: match[1]} : null;
+    }
+    function domMedia(root, owner) {
+        const found = new Map();
+        let videoIndex = 0;
+        for (const node of root.querySelectorAll(mediaSelector)) {
+            const url = node.tagName === "VIDEO" ? node.poster : node.src;
+            if (!url) continue;
+            const nestedRoot = ownRoot(node);
+            const link = node.closest('a[href*="/status/"]')?.href || nestedRoot?.getAttribute("data-href") || "";
+            const match = link.match(/\/([^/]+)\/status\/(\d+)/);
+            const tweetId = match?.[2] || owner.id;
+            const author = match?.[1] || owner.author;
+            const key = new URL(url).pathname.replace(/\.[^.\/]+$/, "");
+            const video = node.tagName === "VIDEO" || /(?:ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\//.test(url);
+            if (found.has(key)) {
+                if (video) found.get(key).type = "video";
+                continue;
+            }
+            found.set(key, {tweet_id: tweetId, screen_name: author, type: video ? "video" : "photo", preview_url: url,
+                download_url: url, index: found.size, type_index: video ? videoIndex++ : 0, media_id: key.split("/").pop()});
+        }
+        return [...found.values()];
+    }
+    function findLike(root) {
+        const action = [...root.querySelectorAll('[data-engagement-action="like"],[data-testid="like"],[data-testid="unlike"]')]
+            .find(node => ownRoot(node) === root);
+        if (action) return control(action);
+        const heart = [...root.querySelectorAll('svg use,svg[data-icon]')].find(node => {
+            if (node.closest(".xdl-owned") || ownRoot(node) !== root) return false;
+            const name = node.getAttribute("href") || node.getAttribute("xlink:href") || node.getAttribute("data-icon") || "";
+            return /(?:^|#)icon-heart(?:-(?:fill|filled|solid))?$/.test(name);
+        });
+        if (heart) return heart.closest('button,[role="button"]') || heart.closest("svg");
+        const labelled = [...root.querySelectorAll('[data-testid="like"],[data-testid="unlike"],button[aria-label],[role="button"][aria-label]')].find(node => {
+            if (ownRoot(node) !== root || node.closest(".xdl-slot")) return false;
+            return /\b(?:unlike|like)\b|点赞|點讚|喜欢|喜歡|いいね|me gusta|j’aime|j'aime|gefällt mir/i.test(node.getAttribute("aria-label") || "");
+        });
+        return labelled ? control(labelled) : null;
+    }
+    function findLikeSlot(root) {
+        const like = findLike(root);
+        if (!like) return null;
+        let bar = like.parentElement;
+        while (bar && bar !== root) {
+            if (bar.querySelector(mediaSelector)) return null;
+            const slots = [...bar.children].filter(node => !node.classList.contains("xdl-slot") && node.querySelector('svg,button,[role="button"]'));
+            if (slots.length >= 3) {
+                let slot = like;
+                while (slot.parentElement !== bar) slot = slot.parentElement;
+                // The complete action (icon and count) must occupy its own slot. Reject
+                // ancestors that merely contain a header, media block and a whole toolbar.
+                if (slots.includes(slot) && slots.some(node => node !== slot && !node.contains(like))) return {bar, slot, anchor: like};
+            }
+            bar = bar.parentElement;
+        }
+        return null;
+    }
+    function activeEntries(state, entries) {
+        const own = entries.filter(media => media.tweet_id === state.id);
+        return own.length ? own : entries;
+    }
+    function render(state, mode = state.mode || "idle", message) {
+        state.mode = mode;
+        const main = state.main;
+        main.innerHTML = icon({idle: "download", busy: "busy", done: "download", error: "error"}[mode]);
+        if (mode === "done") {
+            const mark = element("span", "xdl-mark");
+            mark.setAttribute("aria-hidden", "true");
+            mark.innerHTML = icon("check");
+            main.append(mark);
+        }
+        const amount = state.progress || (state.entries ? activeEntries(state, state.entries).length : state.visible.length);
+        if (amount > 1 || typeof amount === "string") main.append(element("span", "xdl-count", String(amount)));
+        const quote = state.entries && !state.entries.some(media => media.tweet_id === state.id) || !state.visible.some(media => media.tweet_id === state.id);
+        if (message !== undefined) state.message = message;
+        const title = state.message || (mode === "done" ? "已有下载记录（不代表文件已落盘）；点击重新下载" : quote ? "下载引用推文的媒体" : "下载本条推文的全部媒体");
+        const description = [title, state.actionMessage].filter(Boolean).join("；");
+        main.title = description;
+        main.setAttribute("aria-label", description);
+        main.disabled = mode === "busy";
+        state.group.dataset.state = mode;
+        state.status.textContent = [state.message, state.actionMessage].filter(Boolean).join("；");
+    }
+    async function load(state) {
+        if (state.entries) return state.entries;
+        if (state.banner) return state.entries = state.visible.map(media => ({...media, total: 1}));
+        let request = requests.get(state.id);
+        if (!request) {
+            request = API.getTweetMedias(state.id).then(entries => {
+                if (!entries.length) throw new Error("未获取到媒体，页面或接口可能已变化。");
+                return entries.map(media => ({...media, total: entries.filter(other => other.tweet_id === media.tweet_id).length}));
+            });
+            requests.set(state.id, request);
+            request.catch(() => requests.delete(state.id));
+            if (requests.size > 32) requests.delete(requests.keys().next().value);
+        }
+        state.entries = await request;
+        return state.entries;
+    }
+    function enabled(media) { return media.type === "video" ? settings.videoHandler : settings.imagesHandler; }
+    function mediaKey(media) { return `${media.tweet_id}:${media.media_id || new URL(media.download_url).pathname}`; }
+    function actionControl(state, action) {
+        if (!state.root.isConnected || identity(state.root)?.id !== state.id) throw new Error("推文已离开页面，本次仅下载");
+        if (action === "like") return findLike(state.root);
+        const node = [...state.root.querySelectorAll('[data-engagement-action="retweet"],[data-testid="retweet"],[data-testid="unretweet"]')]
+            .find(node => ownRoot(node) === state.root);
+        if (node) return control(node);
+        return [...state.root.querySelectorAll('button[aria-label],[role="button"][aria-label]')].find(node =>
+            !node.closest(".xdl-owned") && ownRoot(node) === state.root && /\b(?:repost|retweet)\b|转帖|转发|轉帖|轉推|リポスト|リツイート/i.test(node.getAttribute("aria-label"))) || null;
+    }
+    function actionSelected(node, action) {
+        if (!node) return false;
+        if (node.getAttribute("aria-pressed") === "true" || node.closest(`[data-testid="${action === "like" ? "unlike" : "unretweet"}"]`)) return true;
+        const label = node.getAttribute("aria-label") || "";
+        return action === "like" ? /\bunlike\b|取消(?:点赞|喜欢|喜歡)|已(?:点赞|喜欢|喜歡)/i.test(label)
+            : /undo (?:repost|retweet)|取消(?:转帖|转发)|撤销(?:转帖|转发)|已(?:转帖|转发)/i.test(label);
+    }
+    function waitForAction(check, scope = document.body) {
+        return new Promise((resolve, reject) => {
+            const finish = (error, value) => { observer.disconnect(); clearTimeout(timer); error ? reject(error) : resolve(value); };
+            const inspect = () => { try { const value = check(); if (value) finish(null, value); } catch (error) { finish(error); } };
+            const observer = new MutationObserver(inspect);
+            observer.observe(scope, {subtree: true, childList: true, attributes: true, attributeFilter: ["aria-pressed", "aria-label", "aria-controls", "aria-expanded", "data-testid"]});
+            const timer = setTimeout(() => finish(new Error("等待页面互动状态超时，本次不再自动重试")), 2500);
+            inspect();
+        });
+    }
+    async function performAction(state, action) {
+        const button = actionControl(state, action);
+        if (!button) return API.interact(state.id, action);
+        if (actionSelected(button, action)) return "已操作，跳过";
+        if (button.matches(':disabled,[aria-disabled="true"]')) throw new Error("互动按钮暂不可用，本次仅下载");
+        if (action === "like") {
+            button.click();
+        } else {
+            const before = new Set(document.querySelectorAll('[role="menu"],[data-testid="retweetConfirm"]'));
+            const opened = button.getAttribute("aria-expanded") !== "true";
+            if (opened) button.click();
+            try {
+                const menu = await waitForAction(() => {
+                    const current = actionControl(state, action);
+                    const linked = document.getElementById(current?.getAttribute("aria-controls"));
+                    if (linked?.getClientRects().length) return linked;
+                    return [...document.querySelectorAll('[role="menu"],[data-testid="retweetConfirm"]')].find(menu =>
+                        menu.getClientRects().length && (current?.id && menu.getAttribute("aria-labelledby") === current.id ||
+                            !before.has(menu) && (menu.matches('[data-testid="retweetConfirm"]') || menu.querySelector('[data-testid="retweetConfirm"]'))));
+                });
+                const current = actionControl(state, action);
+                if (actionSelected(current, action)) return "已操作，跳过";
+                const confirm = (menu.matches('[data-testid="retweetConfirm"]') ? menu : menu.querySelector('[data-testid="retweetConfirm"]')) ||
+                    [...menu.querySelectorAll('[role="menuitem"]')].find(item => /^(?:转帖|转发|轉帖|轉推|Repost|Retweet|リポスト|リツイート)$/i.test(item.textContent.trim()));
+                if (!confirm || confirm.matches('[aria-disabled="true"],[data-disabled]')) throw new Error("未找到普通转发确认项，本次仅下载");
+                confirm.click();
+            } finally {
+                if (opened && button.isConnected && identity(state.root)?.id === state.id && button.getAttribute("aria-expanded") === "true") button.click();
+            }
+        }
+        await waitForAction(() => actionSelected(actionControl(state, action), action), state.root.parentElement || document.body);
+        return "已触发；最终状态以 X 页面为准";
+    }
+    function startInteraction(state) {
+        state.actionMessage = "";
+        if (!behavior.enabled || state.banner) return;
+        const action = behavior.action;
+        const label = action === "like" ? "自动点赞" : "自动转发";
+        const key = `${action}:${state.id}`;
+        let task = interactions.get(key);
+        if (!task) {
+            task = performAction(state, action);
+            interactions.set(key, task);
+            task.finally(() => { if (interactions.get(key) === task) interactions.delete(key); }).catch(() => {});
+        }
+        state.actionMessage = `${label}：处理中`;
+        task.then(result => { state.actionMessage = `${label}：${result}`; }, error => { state.actionMessage = `${label}未完成：${error.message}`; })
+            .then(() => { render(state); if (openMenu?.state === state) drawMenu(state); });
+    }
+    function syncHistory(source, changedIds) {
+        if (!changedIds.size) return;
+        // Update only mounted controls, without retaining removed virtual-list nodes
+        // or rescanning posts. Use the full known media list, not a grid thumbnail.
+        for (const group of document.querySelectorAll(".xdl-slot")) {
+            const state = groupStates.get(group);
+            if (!state || state === source || state.busy || identity(state.root)?.id !== state.id) continue;
+            const known = source.entries?.filter(media => media.tweet_id === state.id);
+            if (!state.entries && state.id === source.id) state.entries = source.entries;
+            const entries = (known?.length ? known : activeEntries(state, state.entries || state.visible)).filter(enabled);
+            if (!entries.some(media => changedIds.has(media.tweet_id))) continue;
+            if (entries.every(media => Features.hasHistory(media))) {
+                state.failed = [];
+                state.progress = "";
+                render(state, "done", "已有下载记录（不代表文件已落盘）；点击重新下载");
+            }
+            if (openMenu?.state === state) drawMenu(state);
+        }
+    }
+    async function download(state, selected, retry = false) {
+        if (state.busy) return;
+        state.busy = true;
+        state.progress = "…";
+        render(state, "busy", "正在获取媒体清单…");
+        try {
+            let entries = selected || activeEntries(state, await load(state));
+            entries = entries.filter(enabled);
+            if (!entries.length) throw new Error("没有启用的可下载媒体，请检查图片/视频设置。");
+            startInteraction(state);
+            const failed = [];
+            const changedIds = new Set();
+            let success = 0;
+            let samples = 0;
+            for (const media of entries) {
+                state.progress = `${success + failed.length + 1}/${entries.length}`;
+                render(state, "busy", `正在获取媒体 ${state.progress}`);
+                try {
+                    const key = mediaKey(media);
+                    let task = running.get(key);
+                    if (!task) {
+                        delete state.main.dataset.warning;
+                        task = Features.downloadEntry(media, state.main);
+                        running.set(key, task);
+                        task.finally(() => { if (running.get(key) === task) running.delete(key); }).catch(() => {});
+                    }
+                    const result = await task;
+                    samples += Number(Boolean(result?.sample));
+                    if (!result?.sample) changedIds.add(media.tweet_id);
+                    success++;
+                } catch (error) { failed.push({media, error}); }
+            }
+            state.failed = failed.map(item => item.media);
+            state.progress = "";
+            if (failed.length) {
+                render(state, "error", `已发起 ${success} 项，失败 ${failed.length} 项；点击重试失败项。${failed[0].error.message}`);
+            } else {
+                render(state, samples ? "error" : "done", `已发起 ${success} 个文件的下载${retry ? "（重试）" : ""}${samples ? `，其中 ${samples} 项为降级图片，未记入原图历史` : ""}；最终结果请查看浏览器下载列表。`);
+            }
+            syncHistory(state, changedIds);
+            if (openMenu?.state === state) drawMenu(state);
+        } catch (error) {
+            state.progress = "";
+            render(state, "error", error.message);
+        } finally { state.busy = false; state.main.disabled = false; }
+    }
+    function closeMenu() {
+        if (!openMenu) return;
+        openMenu.state.more.setAttribute("aria-expanded", "false");
+        openMenu.node.remove();
+        openMenu = null;
+    }
+    function drawMenu(state) {
+        if (!openMenu || openMenu.state !== state) return;
+        const menu = openMenu.node;
+        menu.replaceChildren();
+        if (!state.entries) menu.append(element("div", "xdl-menu-text", "正在获取媒体清单…"));
+        else {
+            let groupId;
+            for (const media of state.entries.filter(enabled)) {
+                if (groupId !== media.tweet_id) {
+                    groupId = media.tweet_id;
+                    menu.append(element("div", "xdl-menu-text", `${groupId === state.id ? "本条推文" : "引用推文"} · @${media.screen_name}`));
+                }
+                const row = button("下载此媒体", () => { closeMenu(); void download(state, [media]); }, "xdl-menu-item");
+                const recorded = Features.hasHistory(media);
+                const failed = state.failed?.some(item => mediaKey(item) === mediaKey(media));
+                row.textContent = `${media.type_original === "animated_gif" ? "GIF / MP4" : media.type === "video" ? "视频" : "图片"} ${String(media.index + 1).padStart(2, "0")}${failed ? " · 上次失败" : recorded ? " · 有下载记录" : ""}`;
+                row.disabled = state.busy;
+                menu.append(row);
+            }
+        }
+        const settingsButton = button("下载命名设置", () => { closeMenu(); showSettings(); }, "xdl-menu-item");
+        settingsButton.textContent = "下载命名设置";
+        menu.append(settingsButton);
+        const behaviorButton = button("下载行为设置", () => { closeMenu(); showBehaviorSettings(); }, "xdl-menu-item");
+        behaviorButton.textContent = "下载行为设置";
+        menu.append(behaviorButton);
+        if (state.actionMessage) menu.append(element("div", "xdl-menu-text", state.actionMessage));
+    }
+    async function toggleMenu(state) {
+        if (openMenu?.state === state) { closeMenu(); return; }
+        closeMenu();
+        const menu = element("div", "xdl-menu xdl-owned");
+        menu.setAttribute("aria-label", "媒体下载选项");
+        document.body.append(menu);
+        openMenu = {node: menu, state};
+        state.more.setAttribute("aria-expanded", "true");
+        const rect = state.more.getBoundingClientRect();
+        menu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 288)) + "px";
+        menu.style.top = Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 260)) + "px";
+        drawMenu(state);
+        try { await load(state); if (!state.busy) render(state); drawMenu(state); }
+        catch (error) { if (openMenu?.state === state) { menu.firstChild.textContent = error.message; } render(state, "error", error.message); }
+    }
+    function fallbackHost(root, owner) {
+        // Jetfuel profile media tiles are status-link divs inside div[role=listitem],
+        // without a tweet action bar. Keep this separate from posts awaiting a toolbar.
+        const grid = /\/media\/?$/.test(location.pathname) && root.matches('[data-href*="/status/"]') &&
+            root.closest('[role="listitem"]')?.parentElement?.matches('[role="list"]');
+        const tile = grid || root.matches('li[role="listitem"],a[href*="/photo/"],a[href*="/video/"]');
+        const viewer = root.getAttribute("role") === "dialog" && !root.querySelector('article,[data-testid="tweet"],time,[contenteditable="true"]');
+        if (!owner.banner && !tile && !viewer) return null;
+        const media = root.querySelector(mediaSelector);
+        return media ? (tile ? root : media.closest('a[href*="/photo/"],a[href*="/video/"]') || media.parentElement) : null;
+    }
+    function reserveSlot(root, place) {
+        const spacers = [...root.querySelectorAll(".xdl-spacer")].filter(node => ownRoot(node) === root);
+        if (place) {
+            const spacer = spacers.shift() || element("span", "xdl-spacer xdl-inline xdl-owned");
+            spacer.setAttribute("aria-hidden", "true");
+            spacer.classList.toggle("xdl-large", Boolean(place.anchor.querySelector(".x-engagement-pill.h-10")));
+            if (place.slot.nextElementSibling !== spacer) place.slot.after(spacer);
+        }
+        spacers.forEach(node => node.remove());
+    }
+    function install(root) {
+        if (!root.isConnected || root.closest(".xdl-owned")) return;
+        const owner = identity(root);
+        let state = states.get(root);
+        const visible = owner ? domMedia(root, owner).filter(enabled) : [];
+        const place = findLikeSlot(root);
+        reserveSlot(root, owner && !visible.length && !state?.busy ? place : null);
+        if (!owner || !visible.length) {
+            if (state && !state.busy) { state.group.remove(); states.delete(root); }
+            return;
+        }
+        if (state && state.id !== owner.id) { state.group.remove(); states.delete(root); state = null; }
+        const host = !place && fallbackHost(root, owner);
+        if (!place && !host) {
+            // A post whose toolbar is still rendering must not get an overlay over its
+            // bookmark, share button or reply composer.
+            state?.group.remove();
+            return;
+        }
+        const existing = [...root.querySelectorAll(".xdl-slot")].filter(node => ownRoot(node) === root);
+        if (!state) {
+            state = existing.map(node => groupStates.get(node)).find(candidate => candidate?.id === owner.id);
+            if (state) { states.delete(state.root); state.root = root; states.set(root, state); }
+        }
+        if (!state) {
+            const group = element("div", "xdl-slot xdl-inline xdl-owned");
+            const main = button("下载媒体", () => { void download(state, state.failed?.length ? state.failed : undefined, Boolean(state.failed?.length)); });
+            const more = button("选择媒体或设置命名", () => { void toggleMenu(state); }, "xdl-button xdl-more");
+            more.innerHTML = icon("chevron");
+            more.setAttribute("aria-expanded", "false");
+            const status = element("span", "xdl-sr");
+            status.setAttribute("role", "status");
+            group.append(main, more, status);
+            group.addEventListener("pointerdown", event => event.stopPropagation());
+            state = {...owner, root, group, main, more, status, visible, mode: "idle"};
+            states.set(root, state);
+            groupStates.set(group, state);
+            const own = activeEntries(state, visible);
+            if (own.length && own.every(media => Features.hasHistory(media))) state.mode = "done";
+        }
+        existing.forEach(node => { if (node !== state.group) node.remove(); });
+        state.visible = visible;
+        if (place) {
+            state.group.classList.remove("xdl-fallback");
+            state.group.classList.add("xdl-inline");
+            state.group.classList.toggle("xdl-large", Boolean(place.anchor.querySelector(".x-engagement-pill.h-10")));
+            state.host?.classList.remove("xdl-media-host");
+            state.host = null;
+            if (place.slot.nextElementSibling !== state.group) place.slot.after(state.group);
+        } else {
+            // A nested media tile uses the enclosing tweet's action bar whenever one is available.
+            const parentRoot = ownRoot(root.parentElement);
+            if (parentRoot && findLikeSlot(parentRoot)) { state.group.remove(); states.delete(root); return; }
+            state.group.classList.add("xdl-fallback");
+            state.group.classList.remove("xdl-inline", "xdl-large");
+            if (state.host !== host) state.host?.classList.remove("xdl-media-host");
+            state.host = host;
+            host.classList.add("xdl-media-host");
+            if (state.group.parentElement !== host) host.append(state.group);
+        }
+        if (!state.busy) render(state);
+    }
+    function scan(scope) {
+        const candidates = new Set();
+        const nearest = ownRoot(scope.nodeType === 1 ? scope : scope.parentElement);
+        if (nearest) candidates.add(nearest);
+        scope.querySelectorAll?.(rootSelector).forEach(node => candidates.add(ownRoot(node)));
+        // The photo viewer can consist only of media links and have no article wrapper.
+        scope.querySelectorAll?.('a[href*="/photo/"],a[href*="/video/"]').forEach(link => {
+            if (!ownRoot(link) && link.querySelector(mediaSelector)) candidates.add(link);
+        });
+        if (scope.matches?.('a[href*="/photo/"],a[href*="/video/"]') && !ownRoot(scope)) candidates.add(scope);
+        scope.querySelectorAll?.('img[src*="/profile_banners/"]').forEach(image => {
+            if (!ownRoot(image)) candidates.add(image.closest("a") || image.parentElement);
+        });
+        for (const root of candidates) install(root);
+        if (scope === document) mediaNavigation.scan(scope);
+    }
+    function owns(node) { return Boolean((node.nodeType === 1 ? node : node.parentElement)?.closest?.(".xdl-owned")); }
+    function changed(changes) {
+        mediaNavigation.changed(changes);
+        for (const change of changes) {
+            if (owns(change.target)) continue;
+            const root = ownRoot(change.target) || change.target.closest?.('a[href*="/photo/"],a[href*="/video/"],.xdl-media-host');
+            if (root) pending.add(root);
+            if (!root) for (const node of change.addedNodes) if (node.nodeType === 1 && !owns(node)) pending.add(node);
+        }
+        if (scheduled || !pending.size) return;
+        scheduled = true;
+        queueMicrotask(() => {
+            scheduled = false;
+            const roots = [...pending]; pending.clear();
+            for (const root of roots) if (root.isConnected) scan(root);
+            if (openMenu && !openMenu.state.group.isConnected) closeMenu();
+        });
+    }
+    function showBehaviorSettings() {
+        if (behaviorDialog) { behaviorDialog.querySelector("input").focus(); return; }
+        closeMenu();
+        const dialog = element("dialog", "xdl-settings xdl-behavior xdl-owned");
+        behaviorDialog = dialog;
+        dialog.setAttribute("aria-label", "下载行为设置");
+        dialog.innerHTML = `<form method="dialog"><div class="xdl-settings-head"><strong>下载行为</strong><button type="button" data-close aria-label="关闭">×</button></div>
+<label class="xdl-check"><input name="enabled" type="checkbox">下载开始时自动互动</label>
+<label>互动方式<select name="action"><option value="like">点赞</option><option value="repost">转发（非引用）</option></select></label>
+<p class="xdl-hint">对下载按钮所在的当前推文操作；下载引用媒体时，也不切换到原推文。已点赞或已转发会跳过。</p>
+<p class="xdl-hint">互动失败不影响下载，可在下载按钮提示或菜单中查看结果。媒体网格通过接口互动，背景图不互动。</p>
+<p class="xdl-validation" role="status"></p><div class="xdl-settings-actions"><button type="button" data-reset>恢复默认</button><button type="submit" data-save>保存</button></div></form>`;
+        document.body.append(dialog);
+        const enabled = dialog.querySelector('[name="enabled"]');
+        const action = dialog.querySelector('[name="action"]');
+        const fill = values => { enabled.checked = values.enabled; action.value = values.action; action.disabled = !enabled.checked; };
+        enabled.addEventListener("change", () => { action.disabled = !enabled.checked; });
+        dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
+        dialog.querySelector("[data-reset]").addEventListener("click", () => fill(behaviorDefaults));
+        dialog.addEventListener("close", () => { dialog.remove(); behaviorDialog = null; });
+        dialog.querySelector("form").addEventListener("submit", async event => {
+            event.preventDefault();
+            const values = {enabled: enabled.checked, action: action.value};
+            const save = dialog.querySelector("[data-save]"); save.disabled = true;
+            try { await GM.setValue(behaviorKey, values); behavior = values; dialog.close(); }
+            catch (error) { dialog.querySelector(".xdl-validation").textContent = `保存失败：${error.message}`; save.disabled = false; }
+        });
+        fill(behavior); dialog.showModal();
+    }
+    function showSettings() {
+        if (settingsDialog) { settingsDialog.querySelector("input").focus(); return; }
+        closeMenu();
+        const dialog = element("dialog", "xdl-settings xdl-owned");
+        dialog.setAttribute("aria-label", "下载命名设置");
+        dialog.innerHTML = `<form method="dialog"><div class="xdl-settings-head"><strong>下载命名</strong><button type="button" data-close aria-label="关闭">×</button></div>
+<label>统一文件名模板<input name="template" spellcheck="false"></label>
+<div class="xdl-tokens"></div><label class="xdl-check"><input type="checkbox" name="separate">图片和视频使用不同模板</label>
+<div class="xdl-separate"><label>图片模板<input name="imageTemplate" spellcheck="false"></label><label>视频模板<input name="videoTemplate" spellcheck="false"></label></div>
+<div class="xdl-fields"><label>日期格式<input name="dateFormat" spellcheck="false"></label><label>时区<select name="timezone"><option value="local">浏览器本地时间</option><option value="utc">UTC</option></select></label><label>正文最多字数<input name="textLength" type="number" min="0" max="120"></label></div>
+<div class="xdl-preview" aria-live="polite"></div><p class="xdl-hint">模板填写文件名主体，扩展名按真实格式自动添加。多媒体缺少序号时自动补足；缺失的正文、媒体日期留空，发布时间优先使用推文数据，必要时由推文 ID 计算。</p>
+<p class="xdl-validation" role="status"></p><div class="xdl-settings-actions"><button type="button" data-reset>恢复默认</button><button type="submit" data-save>保存</button></div></form>`;
+        document.body.append(dialog);
+        settingsDialog = dialog;
+        let focusedTemplate = dialog.querySelector('[name="template"]');
+        const fields = ["template", "separate", "imageTemplate", "videoTemplate", "dateFormat", "timezone", "textLength"];
+        const read = () => Object.fromEntries(fields.map(key => {
+            const input = dialog.querySelector(`[name="${key}"]`);
+            return [key, input.type === "checkbox" ? input.checked : input.type === "number" ? Math.max(0, Math.min(120, Number(input.value))) : input.value];
+        }));
+        function fill(values) {
+            for (const key of fields) { const input = dialog.querySelector(`[name="${key}"]`); if (input.type === "checkbox") input.checked = values[key]; else input.value = values[key]; }
+            update();
+        }
+        function update() {
+            const values = read();
+            const error = naming.validate(values);
+            dialog.querySelector(".xdl-validation").textContent = error;
+            dialog.querySelector("[data-save]").disabled = Boolean(error);
+            dialog.querySelector(".xdl-separate").hidden = !values.separate;
+            if (!values.separate) focusedTemplate = dialog.querySelector('[name="template"]');
+            const preview = dialog.querySelector(".xdl-preview"); preview.replaceChildren();
+            for (const type of ["photo", "video"]) {
+                const media = {tweet_id: "1998123456789012345", screen_name: "artist", display_name: "画师", tweet_text: "冬日速写", type, index: type === "photo" ? 0 : 1, total: 2, created_at: "2026-12-08T00:30:00+08:00"};
+                preview.append(element("code", "", naming.filename(media, {name: "original", extension: type === "photo" ? "jpg" : "mp4", lastModifiedDate: "2026-12-07T16:25:00Z"}, values)));
+            }
+        }
+        const labels = ["账号", "显示名称", "推文 ID", "发布时间", "下载时间", "媒体修改时间", "序号", "类型", "原文件名", "正文"];
+        naming.tokens.forEach((token, index) => {
+            const insert = button(`插入 {${token}}`, () => { focusedTemplate.setRangeText(`{${token}}`, focusedTemplate.selectionStart, focusedTemplate.selectionEnd, "end"); focusedTemplate.focus(); update(); }, "xdl-token");
+            insert.textContent = labels[index]; dialog.querySelector(".xdl-tokens").append(insert);
+        });
+        dialog.querySelectorAll('input[name$="Template"],input[name="template"]').forEach(input => input.addEventListener("focus", () => { focusedTemplate = input; }));
+        dialog.addEventListener("input", update);
+        dialog.querySelector("[data-reset]").addEventListener("click", () => fill(naming.defaults));
+        dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
+        dialog.addEventListener("close", () => { dialog.remove(); settingsDialog = null; });
+        dialog.querySelector("form").addEventListener("submit", async event => {
+            event.preventDefault(); const values = read(); if (naming.validate(values)) return;
+            const save = dialog.querySelector("[data-save]"); save.disabled = true;
+            try { await GM.setValue(storageKey, values); config = values; dialog.close(); }
+            catch (error) { dialog.querySelector(".xdl-validation").textContent = `保存失败：${error.message}`; save.disabled = false; }
+        });
+        fill(config); dialog.showModal();
+    }
+    const css = `
+.xdl-slot{display:flex;align-items:center;flex-shrink:0;gap:0;position:relative;font:inherit;pointer-events:auto}
+.xdl-inline{--xdl-size:36px;--xdl-icon:18.75px;flex:1 1 0%;min-width:var(--xdl-size);height:var(--xdl-size);color:var(--x-fg-secondary,light-dark(#536471,#71767b))}
+.xdl-inline.xdl-large{--xdl-size:40px;--xdl-icon:20px}
+.xdl-spacer{visibility:hidden;pointer-events:none}
+.xdl-inline>.xdl-button{width:var(--xdl-size);min-width:var(--xdl-size);height:var(--xdl-size);padding:0}
+.xdl-inline>.xdl-more{position:absolute;inset-inline-start:var(--xdl-size);width:20px;min-width:20px;height:var(--xdl-size);padding:0;opacity:0;transition:opacity .15s}
+.xdl-inline:is(:hover,:focus-within)>.xdl-more,.xdl-inline>.xdl-more[aria-expanded=true]{opacity:1}
+.xdl-inline>.xdl-button>svg{width:var(--xdl-icon);height:var(--xdl-icon)}
+.xdl-inline:is([data-state=idle],[data-state=done])>.xdl-button:not(.xdl-more)>svg{transform:translateY(-1px)}
+.xdl-inline>.xdl-more>svg{width:10px;height:10px}
+.xdl-inline .xdl-count{display:none}
+.xdl-button{appearance:none;border:0;background:transparent;color:inherit;font:inherit;display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:32px;height:34px;padding:6px;border-radius:999px;cursor:pointer;touch-action:manipulation;position:relative}
+.xdl-button svg{flex-shrink:0}.xdl-button:hover{color:#1d9bf0;background:color-mix(in srgb,#1d9bf0 12%,transparent)}
+.xdl-button:focus-visible{outline:2px solid #1d9bf0;outline-offset:1px}.xdl-button:disabled{cursor:progress;opacity:.7}
+.xdl-more{min-width:18px;padding:2px}.xdl-more svg{width:12px}.xdl-count{font-size:12px}.xdl-slot[data-state=error]{color:#e05b43}
+.xdl-mark{position:absolute;right:5px;bottom:4px;display:flex;width:10px;height:10px;align-items:center;justify-content:center;border-radius:50%;color:light-dark(#00875f,#1cbf9a);background:var(--x-bg-primary,light-dark(#fff,#15202b));pointer-events:none}.xdl-mark>svg{width:10px;height:10px;stroke-width:2.5}
+.xdl-media-host{position:relative}.xdl-fallback{position:absolute;right:8px;bottom:8px;z-index:5;background:light-dark(#fff,#15202b);color:light-dark(#536471,#e7e9ea);border-radius:999px;box-shadow:0 1px 5px #0003}
+.xdl-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.xdl-browse{position:absolute;top:max(12px,env(safe-area-inset-top));left:56px;z-index:30;display:flex;align-items:center;gap:6px;pointer-events:auto;color-scheme:dark}
+.xdl-browse-button{appearance:none;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border:1px solid #ffffff24;border-radius:999px;background:#000b;color:#d9d9d9;cursor:pointer;touch-action:manipulation}
+.xdl-browse-button>svg{display:block;flex-shrink:0}.xdl-browse-button:hover:not(:disabled){background:#333d;color:#fff}.xdl-browse-button:focus-visible{outline:2px solid #1d9bf0;outline-offset:2px}.xdl-browse-button:disabled{opacity:.35;cursor:default}
+.xdl-browse-note{font:12px/1.4 system-ui,sans-serif;color:#e7e9ea;background:#000b;border-radius:6px;padding:5px 8px;max-width:min(260px,calc(100vw - 160px))}.xdl-browse-note:empty{display:none}
+.xdl-menu,.xdl-settings{color-scheme:inherit;color:light-dark(#0f1419,#e7e9ea);background:light-dark(#fff,#15202b);border:1px solid light-dark(#cfd9de,#536471);border-radius:14px;box-shadow:0 4px 20px #0003;font:14px/1.5 system-ui,sans-serif}
+.xdl-menu{position:fixed;z-index:2147483646;width:min(280px,calc(100vw - 16px));padding:8px;max-height:min(65vh,420px);overflow:auto}
+.xdl-menu-item{display:block;width:100%;text-align:left;padding:10px;border:0;border-radius:8px;color:inherit;background:transparent;font:inherit;cursor:pointer}.xdl-menu-item:hover{background:light-dark(#eff3f4,#273340)}.xdl-menu-text{padding:8px;color:light-dark(#536471,#a7b5c1)}
+.xdl-settings{padding:20px;width:min(640px,calc(100vw - 24px));max-height:90vh;box-sizing:border-box;overflow:auto;z-index:2147483647}.xdl-settings::backdrop{background:#0006}.xdl-settings form{display:grid;gap:14px}.xdl-settings-head,.xdl-settings-actions{display:flex;justify-content:space-between;align-items:center;gap:12px}.xdl-settings label{display:grid;gap:5px;min-width:0}.xdl-settings .xdl-check{display:flex;align-items:center;gap:8px}.xdl-settings input,.xdl-settings select{box-sizing:border-box;width:100%;min-width:0;padding:9px;background:transparent;color:inherit;border:1px solid light-dark(#b5c1c9,#657785);border-radius:6px;font:inherit}.xdl-settings input[type=checkbox]{width:auto}.xdl-settings button{font:inherit;color:inherit;background:transparent;border:1px solid light-dark(#b5c1c9,#657785);border-radius:8px;padding:7px 12px;cursor:pointer}.xdl-settings button:disabled{opacity:.5}.xdl-fields{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px}.xdl-separate{display:grid;gap:10px}.xdl-separate[hidden]{display:none}.xdl-tokens{display:flex;gap:5px;flex-wrap:wrap}.xdl-settings .xdl-token{padding:4px 8px;font-size:12px}.xdl-preview{display:grid;gap:6px;padding:12px;background:light-dark(#eff3f4,#273340);border-radius:8px;overflow-wrap:anywhere}.xdl-preview code{font-size:12px}.xdl-hint{margin:0;color:light-dark(#536471,#a7b5c1);font-size:12px}.xdl-validation{margin:0;color:light-dark(#b52520,#ff9985)}
+.xdl-behavior{width:min(420px,calc(100vw - 24px))}.xdl-behavior select:disabled{opacity:.5}
+@media(max-width:480px){.xdl-fields{grid-template-columns:1fr}.xdl-button{min-width:28px;padding:4px}.xdl-more{min-width:16px;padding:0}.xdl-count{display:none}.xdl-settings{padding:14px}}
+@media(pointer:coarse){.xdl-button{min-height:40px}.xdl-settings input,.xdl-settings select{font-size:16px}}
+@media(hover:none){.xdl-inline>.xdl-more{opacity:1}}
+`;
+    addCSS(css);
+    void GM.registerMenuCommand("下载命名设置", showSettings);
+    void GM.registerMenuCommand("下载行为设置", showBehaviorSettings);
+    document.addEventListener("click", event => { if (openMenu && !openMenu.node.contains(event.target) && !openMenu.state.group.contains(event.target)) closeMenu(); });
+    document.addEventListener("keydown", event => { if (event.key === "Escape") closeMenu(); });
+    window.addEventListener("scroll", closeMenu, true);
+    window.addEventListener("resize", closeMenu);
+    return {scan, changed, owns, showSettings, filename: (media, resource) => naming.filename(media, resource, config)};
+}
+
+})().catch(error => console.error("[XDownload]", error));
