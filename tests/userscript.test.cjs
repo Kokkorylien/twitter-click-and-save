@@ -46,7 +46,7 @@ function fixture({modern=false, quoted=false, toolbar=true, empty=false}={}) {
             return route.fulfill({status:failAPI?429:200,contentType:'application/json',body:JSON.stringify(failAPI?{errors:[{message:'Rate limit'}]}:{data:{tweetResult:{result:responseTweet}}})});
         }
         if(url.hostname==='pbs.twimg.com'||url.hostname==='video.twimg.com') {
-            fetched.push({url:request.url(),type:request.resourceType()});
+            fetched.push({url:request.url(),type:request.resourceType(),method:request.method()});
             const missingPNG=request.resourceType()==='fetch'&&pngOnly&&url.searchParams.get('format')==='jpg';
             const fail=request.resourceType()==='fetch'&&(url.pathname.includes(failMedia||'NEVER_MATCH')||sampleOnly&&['orig','4096x4096'].includes(url.searchParams.get('name')));
             return route.fulfill({status:missingPNG?404:fail?503:200,headers:{'access-control-allow-origin':'*','last-modified':'Mon, 07 Dec 2026 16:20:00 GMT'},contentType:url.hostname==='video.twimg.com'?'video/mp4':pngOnly?'image/png':'image/jpeg',body:png});
@@ -60,11 +60,22 @@ function fixture({modern=false, quoted=false, toolbar=true, empty=false}={}) {
         page=await context.newPage();
         page.on('pageerror',error=>errors.push(error.message));
         page.on('console',msg=>{if(msg.type()==='error'&&msg.text().startsWith('[XDownload]'))errors.push(msg.text());});
-        await page.addInitScript(({store})=>{
+        await page.addInitScript(({store,options})=>{
             window.__store=store;window.__menus={};
             window.GM={getValue:async(key,fallback)=>window.__store[key]??fallback,setValue:async(key,value)=>{window.__store[key]=value},registerMenuCommand:(label,fn)=>{window.__menus[label]=fn}};
+            window.__managedDownloads=[];window.__managerError=options.failManager;
+            if(options.mobile)Object.defineProperty(navigator,'userAgent',{value:'Mozilla/5.0 (Linux; Android 14) Chrome/130.0.0.0 Mobile Safari/537.36 EdgA/130.0.0.0'});
+            if(options.manager){
+                GM.info={downloadMode:options.downloadMode||'browser'};
+                GM.download=async details=>{
+                    window.__managedDownloads.push(details);
+                    if(options.delayManager)await new Promise(resolve=>window.__releaseManager=resolve);
+                    if(window.__managerError)throw {error:window.__managerError};
+                    return {id:window.__managedDownloads.length};
+                };
+            }
             localStorage.setItem('ujs-twitter-click-n-save-settings',JSON.stringify({hideTrends:false,highlightVisitedLinks:false,directLinks:false,handleTitle:false,cssRemoveMultimediaCarousel:false}));
-        },{store});
+        },{store,options});
         await page.goto(options.grid?'https://x.com/artist/media?filter=photo':options.viewer?`https://x.com/artist/status/${id}/photo/1`:'https://x.com/home');
         if(options.viewer)await page.evaluate(()=>{
             window.__dismissed=0;
@@ -375,6 +386,85 @@ function fixture({modern=false, quoted=false, toolbar=true, empty=false}={}) {
         assert.match(await page.locator('.xdl-slot > .xdl-button').first().getAttribute('title'),/429/);
         assert.equal(await page.locator('.xdl-slot > .xdl-button').first().isDisabled(),false);
         console.log('PASS: API errors show an actionable message and allow retry');
+
+        failAPI=false;
+        result=tweet(id,'artist',[photo('TASK_PHOTO'),video('TASK_VIDEO')]);
+        await start({manager:true,mobile:true});capture();
+        const beforeTasks=downloads.length, beforeHeaders=fetched.length;
+        await downloadMain(0);
+        const tasks=await page.evaluate(()=>window.__managedDownloads);
+        assert.equal(tasks.length,2);
+        assert(tasks.every(task=>task.saveAs===false&&task.conflictAction==='uniquify'));
+        assert.match(tasks[0].url,/format=jpg&name=orig$/);
+        assert.match(tasks[1].url,/TASK_VIDEO-high\.mp4$/);
+        assert.deepEqual(tasks.map(task=>task.name),[`artist_2026-12-08_${id}_01.jpg`,`artist_2026-12-08_${id}_02.mp4`]);
+        assert(fetched.slice(beforeHeaders).filter(r=>r.type==='fetch').every(r=>r.method==='HEAD'),'task mode probes only headers; media bodies go straight to the manager');
+        assert.equal(downloads.length,beforeTasks,'task mode never clicks a page download link');
+        console.log('PASS: Android auto mode hands original URLs and custom names to GM.download with saveAs:false, only HEAD probes and no page save');
+
+        result=tweet(id,'artist',[photo('TASK_PENDING')]);
+        await start({manager:true,mobile:true,delayManager:true});capture();
+        await page.locator('.xdl-slot > .xdl-button').first().click();
+        await page.waitForFunction(()=>window.__managedDownloads.length===1);
+        assert.equal(await page.locator('.xdl-slot').getAttribute('data-state'),'busy');
+        assert(!JSON.parse(await page.evaluate(()=>localStorage.getItem('ujs-twitter-click-n-save-downloaded-image-names'))).includes('TASK_PENDING'),'pending manager save must not mark history');
+        await page.locator('.xdl-slot > .xdl-button').first().evaluate(n=>n.click());
+        assert.equal(await page.evaluate(()=>window.__managedDownloads.length),1);
+        await page.evaluate(()=>window.__releaseManager());
+        await page.waitForFunction(()=>document.querySelector('.xdl-slot').dataset.state==='done');
+        assert(JSON.parse(await page.evaluate(()=>localStorage.getItem('ujs-twitter-click-n-save-downloaded-image-names'))).includes('TASK_PENDING'));
+        console.log('PASS: manager completion owns history updates; pending saves cannot be submitted twice');
+
+        result=tweet(id,'artist',[photo('TASK_FAILED')]);
+        await start({manager:true,mobile:true,failManager:'not_whitelisted'});capture();
+        const beforeFailure=downloads.length;
+        await downloadMain(0);
+        assert.match(await page.locator('.xdl-slot > .xdl-button').first().getAttribute('title'),/扩展名未获油猴允许/);
+        assert(!JSON.parse(await page.evaluate(()=>localStorage.getItem('ujs-twitter-click-n-save-downloaded-image-names'))).includes('TASK_FAILED'));
+        assert.equal(downloads.length,beforeFailure,'failure must not fall back to a page confirmation');
+        await page.evaluate(()=>window.__managerError=null);await downloadMain(0);
+        assert.equal(await page.locator('.xdl-slot').getAttribute('data-state'),'done');
+        console.log('PASS: manager rejection stays visible, records no history and never falls back; user retry can succeed');
+
+        pngOnly=true;result=tweet(id,'artist',[photo('TASK_PNG')]);
+        await start({manager:true,mobile:true});await downloadMain(0);
+        const pngTask=await page.evaluate(()=>window.__managedDownloads[0]);
+        assert(pngTask.name.endsWith('.png'));assert.match(pngTask.url,/format=png&name=orig$/);pngOnly=false;
+        sampleOnly=true;result=tweet(id,'artist',[photo('TASK_SAMPLE')]);
+        await start({manager:true,mobile:true});await downloadMain(0);
+        assert((await page.evaluate(()=>window.__managedDownloads[0].name)).endsWith('_[sample].jpg'));
+        assert(!JSON.parse(await page.evaluate(()=>localStorage.getItem('ujs-twitter-click-n-save-downloaded-image-names'))).includes('TASK_SAMPLE'));sampleOnly=false;
+        console.log('PASS: task mode keeps PNG recovery, original-size fallbacks, sample names and accurate history');
+
+        result=tweet(id,'artist',[photo('TASK_SETTING')]);
+        await start({manager:true});capture();await downloadMain(1);
+        assert.equal(await page.evaluate(()=>window.__managedDownloads.length),0,'desktop automatic mode retains page save');
+        await page.evaluate(()=>window.__menus['下载行为设置']());
+        await page.locator('[name=saveMethod]').selectOption('task');await page.locator('[data-save]').click();
+        await page.waitForSelector('.xdl-behavior',{state:'detached'});await downloadMain(0);
+        assert.equal(await page.evaluate(()=>window.__managedDownloads.length),1,'manual task selection applies without reload');
+        const savedTransport=await page.evaluate(()=>window.__store);
+        assert.equal(savedTransport['xdownload-behavior-v1'].saveMethod,'task');
+        await start({manager:true},savedTransport);await downloadMain(0);
+        assert.equal(await page.evaluate(()=>window.__managedDownloads.length),1,'task selection persists across reloads');
+        await page.evaluate(()=>window.__menus['下载行为设置']());
+        await page.locator('[name=saveMethod]').selectOption('page');await page.locator('[data-save]').click();
+        await page.waitForSelector('.xdl-behavior',{state:'detached'});capture();await downloadMain(1);
+        assert.equal(await page.evaluate(()=>window.__managedDownloads.length),1,'page fallback is an explicit user choice');
+        console.log('PASS: desktop behavior, immediate manual task/page selection and persisted settings');
+
+        await start({manager:true,mobile:true,downloadMode:'native'},{'xdownload-behavior-v1':{saveMethod:'task'}});capture();
+        await downloadMain(0);
+        assert.match(await page.locator('.xdl-slot > .xdl-button').first().getAttribute('title'),/将下载模式改为浏览器 API/);
+        assert.equal(await page.evaluate(()=>window.__managedDownloads.length),0);
+        await start({mobile:true},{'xdownload-behavior-v1':{saveMethod:'task'}});await downloadMain(0);
+        assert.match(await page.locator('.xdl-slot > .xdl-button').first().getAttribute('title'),/没有下载接口/);
+        console.log('PASS: unsupported/native manager configurations explain the required setup before starting a save');
+
+        result=tweet(id,'artist',[photo('TASK_SYNC')]);
+        await start({grid:true,manager:true,mobile:true});capture();await openGridViewer();await viewerDownload(0);
+        assert.equal(await gridSlot().locator('.xdl-mark').count(),1,'manager completion synchronizes the external grid');
+        console.log('PASS: manager completion immediately synchronizes viewer and grid history');
         assert.deepEqual(errors,[]);
         for(const download of downloads) assert.equal(await download.failure(),null);
         console.log(`PASS: ${downloads.length} actual downloads completed inside the offline browser fixture; no script errors`);

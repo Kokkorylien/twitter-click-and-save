@@ -115,7 +115,7 @@ function post(domId, tweetId=id, {legacy=false, quote=false}={}) {
         await page.locator('[name=enabled]').check(); await page.locator('[name=action]').selectOption('repost');
         await page.locator('[data-save]').click(); await page.waitForSelector('.xdl-behavior',{state:'detached'});
         const saved=await page.evaluate(()=>window.__store);
-        assert.deepEqual(saved[behaviorKey],{enabled:true,action:'repost'});
+        assert.deepEqual(saved[behaviorKey],{enabled:true,action:'repost',saveMethod:'auto'});
         assert.equal(saved[namingKey].template,'custom_{tweetId}_{index}');
         await download(); await settled('自动转发：已触发');
         assert.equal((await events('repost')).length,1,'saving takes effect without reload');

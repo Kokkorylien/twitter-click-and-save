@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        X Click'n'Save — 操作栏下载与自定义命名
-// @version     2.0.9-2026.12.10
+// @version     2.0.10-2026.12.11
 // @namespace   local.xdownload
 // @description 在 X 喜欢按钮右侧下载图片/视频，支持自定义文件名、下载记录及照片查看器跨推文浏览。
 // @match       https://twitter.com/*
@@ -10,6 +10,8 @@
 // @grant       GM.registerMenuCommand
 // @grant       GM.getValue
 // @grant       GM.setValue
+// @grant       GM.download
+// @grant       GM.info
 // @updateURL   none
 // @downloadURL none
 // @run-at      document-end
@@ -535,8 +537,9 @@ function hoistFeatures() {
         }
 
         static async _downloadBanner(url, btn) { // Banner/Background // todo: catch the error // add progress
-            const {blob, lastModifiedDate, extension, name} = await fetchResource(url);
-            Core._verifyBlob(blob, url);
+            const managed = xdl.useDownloadTasks();
+            const resource = await fetchResource(url, undefined, managed);
+            Core._verifyResource(resource, url);
 
             const username = location.pathname.slice(1).split("/")[0];
             const {
@@ -544,13 +547,14 @@ function hoistFeatures() {
             } = url.match(/(?<=\/profile_banners\/)(?<id>\d+)\/(?<seconds>\d+)\/(?<res>\d+x\d+)/)?.groups || {};
             // https://pbs.twimg.com/profile_banners/34743251/1596331248/1500x500
 
-            const filename = xdl.filename({screen_name: username, tweet_id: "", type: "photo", created_at: Number(seconds) * 1000}, {name, extension, lastModifiedDate});
-            downloadBlob(blob, filename, url);
+            const filename = xdl.filename({screen_name: username, tweet_id: "", type: "photo", created_at: Number(seconds) * 1000}, resource);
+            await xdl.saveMedia(resource, filename, url, managed);
 
             return {sample: false};
         }
 
         static async _downloadPhotoMediaEntry(id, author, url, btn, media = {}) {
+            const managed = xdl.useDownloadTasks();
             const onProgress = Btn.getOnProgress(btn);
 
             const originals = ["orig", "4096x4096"];
@@ -586,14 +590,14 @@ function hoistFeatures() {
                     const newUrl = handleImgUrl(urlStr);
                     currentUrl = newUrl;
                     try {
-                        const result = await fetchResource(newUrl, onProgress);
+                        const result = await fetchResource(newUrl, onProgress, managed);
                         return result;
                     } catch (err) {
                         const alternate = new URL(newUrl);
                         if (err.status === 404 && alternate.searchParams.get("name") === "orig" && alternate.searchParams.get("format") === "jpg") {
                             alternate.searchParams.set("format", "png");
                             try {
-                                const result = await fetchResource(alternate.href, onProgress);
+                                const result = await fetchResource(alternate.href, onProgress, managed);
                                 currentUrl = alternate.href;
                                 return result;
                             } catch (_) { /* Continue through the original-size and preview fallbacks. */ }
@@ -609,17 +613,18 @@ function hoistFeatures() {
             }
 
             Btn.connectionWaiting(btn);
-            const {blob, lastModifiedDate, extension, name} = await safeFetchResource(currentUrl);
-            Core._verifyBlob(blob, currentUrl); // throws an error for 503 http status code
+            const resource = await safeFetchResource(currentUrl);
+            Core._verifyResource(resource, currentUrl);
 
-            const filename = xdl.filename({ ...media, screen_name: author, tweet_id: id, type: "photo" }, {name, extension, lastModifiedDate, sample: isSample});
-            downloadBlob(blob, filename, currentUrl);
+            const filename = xdl.filename({ ...media, screen_name: author, tweet_id: id, type: "photo" }, {...resource, sample: isSample});
+            await xdl.saveMedia(resource, filename, currentUrl, managed);
 
             if (!isSample) await ImageHistory.markDownloaded({id, url: currentUrl});
             return {sample: isSample};
         }
 
         static async _downloadVideoMediaEntry(mediaEntry, btn, id /* of original tweet */) {
+            const managed = xdl.useDownloadTasks();
             if (!mediaEntry) {
                 throw new Error("No mediaEntry found");
             }
@@ -634,7 +639,7 @@ function hoistFeatures() {
 
             async function fetchResourceErrWrap(url, onProgress) {
                 try {
-                    return await fetchResource(url, onProgress);
+                    return await fetchResource(url, onProgress, managed);
                 } catch (err) {
                     err.message = "Video download failed.{ffHint}\n" + err.message;
                     throw err;
@@ -643,19 +648,20 @@ function hoistFeatures() {
 
             const onProgress = Btn.getOnProgress(btn);
             Btn.connectionWaiting(btn);
-            const {blob, lastModifiedDate, extension, name} = await fetchResourceErrWrap(url, onProgress);
-            Core._verifyBlob(blob, url);
+            const resource = await fetchResourceErrWrap(url, onProgress);
+            Core._verifyResource(resource, url);
 
-            const filename = xdl.filename(mediaEntry, {name, extension, lastModifiedDate});
-            downloadBlob(blob, filename, url);
+            const filename = xdl.filename(mediaEntry, resource);
+            await xdl.saveMedia(resource, filename, url, managed);
 
             await VideoHistory.markDownloaded({tweetId: videoTweetId, videoIndex});
             return {sample: false};
         }
 
-        static _verifyBlob(blob, url) {
-            if (blob.type && !/^(image|video)\//.test(blob.type)) throw new Error("服务器未返回图片或视频：" + url);
-            if (!blob.size) {
+        static _verifyResource({blob, contentType}, url) {
+            const type = blob?.type || contentType;
+            if (type && !/^(image|video)\//.test(type)) throw new Error("服务器未返回图片或视频：" + url);
+            if (blob && !blob.size) {
                 throw new Error("Zero size blob: " + url);
             }
         }
@@ -1931,11 +1937,11 @@ function getUtils({verbose}) {
         return new Promise(resolve => setTimeout(resolve, time));
     }
 
-    async function fetchResource(url, onProgress = props => console.log(props)) {
+    async function fetchResource(url, onProgress = props => console.log(props), headersOnly = false) {
         try {
             /** @type {Response} */
             let response = await fetch(url, {
-                // cache: "force-cache",
+                method: headersOnly ? "HEAD" : "GET",
             });
             if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}: ${url}`), {status: response.status});
             const lastModifiedDateSeconds = response.headers.get("last-modified");
@@ -1944,11 +1950,11 @@ function getUtils({verbose}) {
             const lastModifiedDate = lastModifiedDateSeconds || "";
             const extension = contentType ? extensionFromMime(contentType.split(";")[0]) : (new URL(url).searchParams.get("format") || new URL(url).pathname.match(/\.(jpg|png|webp|gif|mp4)$/i)?.[1]);
 
-            if (onProgress) {
+            if (onProgress && !headersOnly) {
                 response = await responseProgressProxy(response, onProgress);
             }
 
-            const blob = await response.blob();
+            const blob = headersOnly ? null : await response.blob();
 
             // https://pbs.twimg.com/media/AbcdEFgijKL01_9?format=jpg&name=orig                                     -> AbcdEFgijKL01_9
             // https://pbs.twimg.com/ext_tw_video_thumb/1234567890123456789/pu/img/Ab1cd2345EFgijKL.jpg?name=orig   -> Ab1cd2345EFgijKL.jpg
@@ -2541,10 +2547,40 @@ async function createXDownload() {
     let config = {...naming.defaults, ...await GM.getValue(storageKey, {})};
     if (naming.validate(config)) config = {...naming.defaults};
     const behaviorKey = "xdownload-behavior-v1";
-    const behaviorDefaults = {enabled: false, action: "like"};
+    const behaviorDefaults = {enabled: false, action: "like", saveMethod: "auto"};
     let behavior = {...behaviorDefaults, ...await GM.getValue(behaviorKey, {})};
     behavior.enabled = behavior.enabled === true;
     if (!["like", "repost"].includes(behavior.action)) behavior.action = "like";
+    if (!["auto", "task", "page"].includes(behavior.saveMethod)) behavior.saveMethod = "auto";
+    function useDownloadTasks() {
+        if (behavior.saveMethod === "page") return false;
+        const available = typeof GM.download === "function";
+        const mode = GM.info?.downloadMode;
+        if (behavior.saveMethod === "auto") {
+            const mobile = /Android|EdgA|iPhone|iPad/i.test(navigator.userAgent) || navigator.userAgentData?.platform === "Android";
+            return mobile && available && mode === "browser";
+        }
+        if (!available) throw new Error("当前脚本管理器没有下载接口，请更新油猴并重新授权脚本，或在下载行为设置中选择页面保存。");
+        if (mode && mode !== "browser") throw new Error("请在油猴设置中将下载模式改为浏览器 API，并允许下载权限；原生下载模式仍可能弹出确认。");
+        return true;
+    }
+    async function saveMedia(resource, name, url, managed) {
+        if (!managed) { downloadBlob(resource.blob, name, url); return; }
+        try {
+            // Like Sankaku's background download: hand off the original URL and
+            // filename directly. The HEAD probe above never transfers the body.
+            await GM.download({url, name, saveAs: false, conflictAction: "uniquify"});
+        } catch (error) {
+            const reasons = {
+                not_enabled: "油猴的下载功能未启用，请将下载模式设为浏览器 API",
+                not_permitted: "油猴尚未取得浏览器下载权限，请在扩展设置中授权",
+                not_whitelisted: "该文件扩展名未获油猴允许，请在油猴下载设置中允许 jpg、png、webp、mp4 等媒体类型",
+                not_supported: "当前浏览器或脚本管理器不支持下载任务",
+                not_succeeded: "下载未完成或已取消",
+            };
+            throw new Error(`下载任务失败：${reasons[error?.error] || error?.message || error?.error || String(error)}；可在下载行为设置中手动改用页面保存。`);
+        }
+    }
     const rootSelector = 'article,[data-testid="tweet"],[data-href*="/status/"],[role="dialog"],li[role="listitem"]';
     const mediaSelector = 'img[src*="pbs.twimg.com/media/"],img[src*="ext_tw_video_thumb/"],img[src*="amplify_video_thumb/"],img[src*="tweet_video_thumb/"],img[src*="/profile_banners/"],video';
     const states = new WeakMap();
@@ -2817,6 +2853,7 @@ async function createXDownload() {
             let entries = selected || activeEntries(state, await load(state));
             entries = entries.filter(enabled);
             if (!entries.length) throw new Error("没有启用的可下载媒体，请检查图片/视频设置。");
+            useDownloadTasks();
             startInteraction(state);
             const failed = [];
             const changedIds = new Set();
@@ -3027,6 +3064,9 @@ async function createXDownload() {
         behaviorDialog = dialog;
         dialog.setAttribute("aria-label", "下载行为设置");
         dialog.innerHTML = `<form method="dialog"><div class="xdl-settings-head"><strong>下载行为</strong><button type="button" data-close aria-label="关闭">×</button></div>
+<label>保存方式<select name="saveMethod"><option value="auto">自动（手机优先下载任务）</option><option value="task">下载任务（减少手机确认）</option><option value="page">页面保存（备用）</option></select></label>
+<p class="xdl-hint" data-download-mode></p>
+<p class="xdl-hint">下载任务使用默认下载目录，不主动询问保存位置。需要油猴的浏览器 API 下载模式和下载权限；浏览器强制确认仍由浏览器控制。失败时不会自动切换为页面保存。</p>
 <label class="xdl-check"><input name="enabled" type="checkbox">下载开始时自动互动</label>
 <label>互动方式<select name="action"><option value="like">点赞</option><option value="repost">转发（非引用）</option></select></label>
 <p class="xdl-hint">对下载按钮所在的当前推文操作；下载引用媒体时，也不切换到原推文。已点赞或已转发会跳过。</p>
@@ -3035,14 +3075,17 @@ async function createXDownload() {
         document.body.append(dialog);
         const enabled = dialog.querySelector('[name="enabled"]');
         const action = dialog.querySelector('[name="action"]');
-        const fill = values => { enabled.checked = values.enabled; action.value = values.action; action.disabled = !enabled.checked; };
+        const saveMethod = dialog.querySelector('[name="saveMethod"]');
+        const modeNames = {browser: "浏览器 API", native: "原生下载（仍可能弹确认）", disabled: "下载功能已关闭"};
+        dialog.querySelector("[data-download-mode]").textContent = `当前脚本管理器：${typeof GM.download === "function" ? modeNames[GM.info?.downloadMode] || "已提供下载接口" : "未提供下载接口，请更新或授权"}。`;
+        const fill = values => { enabled.checked = values.enabled; action.value = values.action; action.disabled = !enabled.checked; saveMethod.value = values.saveMethod; };
         enabled.addEventListener("change", () => { action.disabled = !enabled.checked; });
         dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
         dialog.querySelector("[data-reset]").addEventListener("click", () => fill(behaviorDefaults));
         dialog.addEventListener("close", () => { dialog.remove(); behaviorDialog = null; });
         dialog.querySelector("form").addEventListener("submit", async event => {
             event.preventDefault();
-            const values = {enabled: enabled.checked, action: action.value};
+            const values = {enabled: enabled.checked, action: action.value, saveMethod: saveMethod.value};
             const save = dialog.querySelector("[data-save]"); save.disabled = true;
             try { await GM.setValue(behaviorKey, values); behavior = values; dialog.close(); }
             catch (error) { dialog.querySelector(".xdl-validation").textContent = `保存失败：${error.message}`; save.disabled = false; }
@@ -3143,7 +3186,7 @@ async function createXDownload() {
     document.addEventListener("keydown", event => { if (event.key === "Escape") closeMenu(); });
     window.addEventListener("scroll", closeMenu, true);
     window.addEventListener("resize", closeMenu);
-    return {scan, changed, owns, showSettings, filename: (media, resource) => naming.filename(media, resource, config)};
+    return {scan, changed, owns, showSettings, useDownloadTasks, saveMedia, filename: (media, resource) => naming.filename(media, resource, config)};
 }
 
 })().catch(error => console.error("[XDownload]", error));
