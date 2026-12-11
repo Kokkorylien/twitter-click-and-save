@@ -15,10 +15,11 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 function photo(name) { return {type:'photo', id_str:name, media_key:'3_'+name, media_url_https:`https://pbs.twimg.com/media/${name}.jpg`, expanded_url:`https://x.com/artist/status/${id}/photo/1`, url:'https://t.co/media', display_url:'pic.twitter.com/media'}; }
 function video(name, type='video') { return {...photo(name), type, media_url_https:`https://pbs.twimg.com/ext_tw_video_thumb/${name}/img/poster.jpg`, video_info:{variants:[{content_type:'application/x-mpegURL',url:'https://video.twimg.com/playlist.m3u8'},{content_type:'video/mp4',bitrate:128000,url:`https://video.twimg.com/${name}-low.mp4`},{content_type:'video/mp4',bitrate:2560000,url:`https://video.twimg.com/${name}-high.mp4`}]}}; }
 function tweet(tweetId, author, media, quoted) { return {__typename:'Tweet', rest_id:tweetId, core:{user_results:{result:{legacy:{screen_name:author,name:'画师/Artist'}}}}, legacy:{id_str:tweetId,created_at:'Mon Dec 07 16:30:00 +0000 2026',full_text:'冬日:速写? https://t.co/media',extended_entities:{media}}, ...(quoted ? {quoted_status_result:{result:quoted}} : {})}; }
-function fixture({modern=false, quoted=false, toolbar=true, empty=false}={}) {
+function fixture({modern=false, quoted=false, toolbar=true, empty=false, photoCount=2}={}) {
     const open=modern ? `<div id="post" role="link" data-href="/artist/status/${id}">` : '<article id="post" data-testid="tweet">';
     const close=modern ? '</div>' : '</article>';
-    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>body{font:14px system-ui;margin:20px}#post{width:600px;max-width:100%}.bar{display:flex;justify-content:space-between}.media img{width:140px;height:100px}.slot{display:flex}button{color:inherit}.bar svg{width:20px;height:20px}</style></head><body>${open}<a class="timestamp" href="/artist/status/${id}"><time datetime="2026-12-07T16:30:00Z">Dec 8</time></a><div class="media">${empty?'':`<a href="/artist/status/${id}/photo/1"><img src="https://pbs.twimg.com/media/A.jpg"></a><a href="/artist/status/${id}/photo/2"><img src="https://pbs.twimg.com/media/B.jpg"></a>`}</div>${quoted?`<div data-href="/quoted/status/${quoteId}"><a href="/quoted/status/${quoteId}/photo/1"><img width="140" height="100" src="https://pbs.twimg.com/media/Q.jpg"></a></div>`:''}${toolbar?`<div class="bar" ${modern?'':'role="group"'}><div class="slot"><button aria-label="Reply">回复</button></div><div class="slot"><button aria-label="Repost">转发</button></div><div class="slot" id="like-slot"><button ${modern?'aria-label="326 Likes. Like"':'data-testid="like"'}>♡ 326</button></div><div class="slot"><button aria-label="View">浏览量</button></div><div class="slot"><button aria-label="Share">分享</button></div></div>`:''}${close}</body></html>`;
+    const photos=photoCount===1?'<a href="/artist/status/'+id+'/photo/1"><img src="https://pbs.twimg.com/media/A.jpg"></a>':`<a href="/artist/status/${id}/photo/1"><img src="https://pbs.twimg.com/media/A.jpg"></a><a href="/artist/status/${id}/photo/2"><img src="https://pbs.twimg.com/media/B.jpg"></a>`;
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>body{font:14px system-ui;margin:20px}#post{width:600px;max-width:100%}.bar{display:flex;justify-content:space-between}.media img{width:140px;height:100px}.slot{display:flex}button{color:inherit}.bar svg{width:20px;height:20px}</style></head><body>${open}<a class="timestamp" href="/artist/status/${id}"><time datetime="2026-12-07T16:30:00Z">Dec 8</time></a><div data-testid="User-Name"><a href="/artist"><span>Artist Display</span></a></div><div data-testid="tweetText">Wintry note</div><div class="media">${empty?'':photos}</div>${quoted?`<div data-href="/quoted/status/${quoteId}"><a href="/quoted/status/${quoteId}/photo/1"><img width="140" height="100" src="https://pbs.twimg.com/media/Q.jpg"></a></div>`:''}${toolbar?`<div class="bar" ${modern?'':'role="group"'}><div class="slot"><button aria-label="Reply">回复</button></div><div class="slot"><button aria-label="Repost">转发</button></div><div class="slot" id="like-slot"><button ${modern?'aria-label="326 Likes. Like"':'data-testid="like"'}>♡ 326</button></div><div class="slot"><button aria-label="View">浏览量</button></div><div class="slot"><button aria-label="Share">分享</button></div></div>`:''}${close}</body></html>`;
 }
 (async()=>{
     const browser=await chromium.launch({headless:true,...(process.env.XDOWNLOAD_BROWSER?{executablePath:process.env.XDOWNLOAD_BROWSER}:{channel:'msedge'})});
@@ -410,6 +411,17 @@ function fixture({modern=false, quoted=false, toolbar=true, empty=false}={}) {
         assert(fetched.slice(beforeHeaders).filter(r=>r.type==='fetch').every(r=>r.method==='HEAD'),'task mode probes only headers; media bodies go straight to the manager');
         assert.equal(downloads.length,beforeTasks,'task mode never clicks a page download link');
         console.log('PASS: Android auto mode hands original URLs and custom names to GM.download with saveAs:false, only HEAD probes and no page save');
+
+        result=tweet(id,'artist',[photo('MAIN_SINGLE')]);
+        const beforeFastApi=apiCalls;
+        await start({manager:true,mobile:true,photoCount:1},{'xdownload-naming-v1':{template:'{author}_{displayName}_{date}_{text}_{tweetId}_{index}'}});capture();
+        await downloadMain(0);
+        const directTask=await page.evaluate(()=>window.__managedDownloads[0]);
+        assert.equal(apiCalls,beforeFastApi,'a visible single-photo timeline post must not wait for a tweet metadata request before creating its download task');
+        assert.equal(directTask.name,`artist_Artist Display_2026-12-08_Wintry note_${id}_01.jpg`,'the fast path preserves author, display name, date, text, ID and index filename tokens');
+        assert.equal(directTask.saveAs,false);
+        assert(fetched.slice(beforeHeaders).filter(r=>r.type==='fetch').every(r=>r.method==='HEAD'));
+        console.log('PASS: single-photo main action uses visible metadata immediately; custom filename rules remain intact');
 
         result=tweet(id,'artist',[photo('TASK_PENDING')]);
         await start({manager:true,mobile:true,delayManager:true});capture();

@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        X Click'n'Save — 操作栏下载与自定义命名
-// @version     2.0.11-2026.12.11
+// @version     2.0.12-2026.12.11
 // @namespace   local.xdownload
 // @description 在 X 喜欢按钮右侧下载图片/视频，支持自定义文件名、下载记录及照片查看器跨推文浏览。
 // @match       https://twitter.com/*
@@ -2721,6 +2721,19 @@ async function createXDownload() {
         const own = entries.filter(media => media.tweet_id === state.id);
         return own.length ? own : entries;
     }
+    function singleVisibleTimelinePhoto(state) {
+        if (!state.group.classList.contains("xdl-inline") || state.entries) return null;
+        const entries = activeEntries(state, state.visible).filter(enabled);
+        if (entries.length !== 1 || entries[0].type !== "photo") return null;
+        const authorNode = state.root.querySelector('[data-testid="User-Name"] a[href^="/"]');
+        const textNode = state.root.querySelector('[data-testid="tweetText"]');
+        if (!authorNode || !textNode) return null;
+        const dateNode = state.root.querySelector("time[datetime]");
+        return [{...entries[0], total: 1,
+            display_name: authorNode?.innerText?.trim() || entries[0].screen_name,
+            created_at: dateNode?.dateTime || dateNode?.getAttribute("datetime") || undefined,
+            tweet_text: textNode?.innerText?.trim() || ""}];
+    }
     function render(state, mode = state.mode || "idle", message) {
         state.mode = mode;
         const main = state.main;
@@ -2861,7 +2874,7 @@ async function createXDownload() {
         state.progress = "…";
         render(state, "busy", "正在获取媒体清单…");
         try {
-            let entries = selected || activeEntries(state, await load(state));
+            let entries = selected || state.entries && activeEntries(state, state.entries) || singleVisibleTimelinePhoto(state) || activeEntries(state, await load(state));
             entries = entries.filter(enabled);
             if (!entries.length) throw new Error("没有启用的可下载媒体，请检查图片/视频设置。");
             useDownloadTasks();
