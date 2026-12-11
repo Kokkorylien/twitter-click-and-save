@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        X Click'n'Save — 操作栏下载与自定义命名
-// @version     2.0.10-2026.12.11
+// @version     2.0.11-2026.12.11
 // @namespace   local.xdownload
 // @description 在 X 喜欢按钮右侧下载图片/视频，支持自定义文件名、下载记录及照片查看器跨推文浏览。
 // @match       https://twitter.com/*
@@ -12,6 +12,8 @@
 // @grant       GM.setValue
 // @grant       GM.download
 // @grant       GM.info
+// @grant       GM_download
+// @grant       GM_info
 // @updateURL   none
 // @downloadURL none
 // @run-at      document-end
@@ -2552,10 +2554,12 @@ async function createXDownload() {
     behavior.enabled = behavior.enabled === true;
     if (!["like", "repost"].includes(behavior.action)) behavior.action = "like";
     if (!["auto", "task", "page"].includes(behavior.saveMethod)) behavior.saveMethod = "auto";
+    function downloadMode() { return GM.info?.downloadMode || (typeof GM_info === "object" ? GM_info.downloadMode : undefined); }
+    function downloadAPIAvailable() { return typeof GM.download === "function" || typeof GM_download === "function"; }
     function useDownloadTasks() {
         if (behavior.saveMethod === "page") return false;
-        const available = typeof GM.download === "function";
-        const mode = GM.info?.downloadMode;
+        const available = downloadAPIAvailable();
+        const mode = downloadMode();
         if (behavior.saveMethod === "auto") {
             const mobile = /Android|EdgA|iPhone|iPad/i.test(navigator.userAgent) || navigator.userAgentData?.platform === "Android";
             return mobile && available && mode === "browser";
@@ -2569,7 +2573,12 @@ async function createXDownload() {
         try {
             // Like Sankaku's background download: hand off the original URL and
             // filename directly. The HEAD probe above never transfers the body.
-            await GM.download({url, name, saveAs: false, conflictAction: "uniquify"});
+            const details = {url, name, saveAs: false, conflictAction: "uniquify"};
+            if (typeof GM.download === "function") {
+                await GM.download(details);
+            } else {
+                await new Promise((resolve, reject) => GM_download({...details, onload: resolve, onerror: reject}));
+            }
         } catch (error) {
             const reasons = {
                 not_enabled: "油猴的下载功能未启用，请将下载模式设为浏览器 API",
@@ -2578,7 +2587,9 @@ async function createXDownload() {
                 not_supported: "当前浏览器或脚本管理器不支持下载任务",
                 not_succeeded: "下载未完成或已取消",
             };
-            throw new Error(`下载任务失败：${reasons[error?.error] || error?.message || error?.error || String(error)}；可在下载行为设置中手动改用页面保存。`);
+            const reason = reasons[error?.error] || error?.error || error?.message || String(error);
+            const detail = error?.details || "";
+            throw new Error(`下载任务失败：${reason}${detail && detail !== reason ? `（${detail}）` : ""}；可在下载行为设置中检查下载权限/扩展名，或手动改用页面保存。`);
         }
     }
     const rootSelector = 'article,[data-testid="tweet"],[data-href*="/status/"],[role="dialog"],li[role="listitem"]';
@@ -2880,7 +2891,9 @@ async function createXDownload() {
             state.failed = failed.map(item => item.media);
             state.progress = "";
             if (failed.length) {
-                render(state, "error", `已发起 ${success} 项，失败 ${failed.length} 项；点击重试失败项。${failed[0].error.message}`);
+                const message = `已发起 ${success} 项，失败 ${failed.length} 项；点击重试失败项。${failed[0].error.message}`;
+                render(state, "error", message);
+                showDownloadError(message);
             } else {
                 render(state, samples ? "error" : "done", `已发起 ${success} 个文件的下载${retry ? "（重试）" : ""}${samples ? `，其中 ${samples} 项为降级图片，未记入原图历史` : ""}；最终结果请查看浏览器下载列表。`);
             }
@@ -2889,6 +2902,7 @@ async function createXDownload() {
         } catch (error) {
             state.progress = "";
             render(state, "error", error.message);
+            showDownloadError(error.message);
         } finally { state.busy = false; state.main.disabled = false; }
     }
     function closeMenu() {
@@ -2923,7 +2937,20 @@ async function createXDownload() {
         const behaviorButton = button("下载行为设置", () => { closeMenu(); showBehaviorSettings(); }, "xdl-menu-item");
         behaviorButton.textContent = "下载行为设置";
         menu.append(behaviorButton);
+        if (state.mode === "error" && state.message) menu.append(element("div", "xdl-menu-text xdl-error-text", state.message));
         if (state.actionMessage) menu.append(element("div", "xdl-menu-text", state.actionMessage));
+    }
+    let downloadToast;
+    function showDownloadError(message) {
+        downloadToast?.remove();
+        const toast = element("div", "xdl-toast xdl-owned");
+        toast.setAttribute("role", "alert");
+        const text = element("div", "xdl-toast-message", message);
+        const close = button("关闭错误提示", () => { toast.remove(); if (downloadToast === toast) downloadToast = null; }, "xdl-toast-close");
+        close.textContent = "×";
+        toast.append(text, close);
+        document.body.append(toast);
+        downloadToast = toast;
     }
     async function toggleMenu(state) {
         if (openMenu?.state === state) { closeMenu(); return; }
@@ -3077,7 +3104,7 @@ async function createXDownload() {
         const action = dialog.querySelector('[name="action"]');
         const saveMethod = dialog.querySelector('[name="saveMethod"]');
         const modeNames = {browser: "浏览器 API", native: "原生下载（仍可能弹确认）", disabled: "下载功能已关闭"};
-        dialog.querySelector("[data-download-mode]").textContent = `当前脚本管理器：${typeof GM.download === "function" ? modeNames[GM.info?.downloadMode] || "已提供下载接口" : "未提供下载接口，请更新或授权"}。`;
+        dialog.querySelector("[data-download-mode]").textContent = `当前脚本管理器：${downloadAPIAvailable() ? modeNames[downloadMode()] || "已提供下载接口" : "未提供下载接口，请更新或授权"}。`;
         const fill = values => { enabled.checked = values.enabled; action.value = values.action; action.disabled = !enabled.checked; saveMethod.value = values.saveMethod; };
         enabled.addEventListener("change", () => { action.disabled = !enabled.checked; });
         dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
@@ -3173,6 +3200,8 @@ async function createXDownload() {
 .xdl-menu,.xdl-settings{color-scheme:inherit;color:light-dark(#0f1419,#e7e9ea);background:light-dark(#fff,#15202b);border:1px solid light-dark(#cfd9de,#536471);border-radius:14px;box-shadow:0 4px 20px #0003;font:14px/1.5 system-ui,sans-serif}
 .xdl-menu{position:fixed;z-index:2147483646;width:min(280px,calc(100vw - 16px));padding:8px;max-height:min(65vh,420px);overflow:auto}
 .xdl-menu-item{display:block;width:100%;text-align:left;padding:10px;border:0;border-radius:8px;color:inherit;background:transparent;font:inherit;cursor:pointer}.xdl-menu-item:hover{background:light-dark(#eff3f4,#273340)}.xdl-menu-text{padding:8px;color:light-dark(#536471,#a7b5c1)}
+.xdl-error-text{color:#c43e2b;white-space:pre-wrap;overflow-wrap:anywhere}
+.xdl-toast{position:fixed;z-index:2147483647;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:10px;align-items:flex-start;width:min(560px,calc(100vw - 24px));max-height:40vh;overflow:auto;padding:12px 14px;border:1px solid #e05b43;border-radius:12px;color:light-dark(#3a1711,#ffe8e3);background:light-dark(#fff5f2,#3b211e);box-shadow:0 4px 22px #0004;font:14px/1.45 system-ui,sans-serif;pointer-events:none}.xdl-toast-message{flex:1;white-space:pre-wrap;overflow-wrap:anywhere}.xdl-toast-close{flex:none;border:0;background:transparent;color:inherit;font:22px/1 system-ui;cursor:pointer;pointer-events:auto}
 .xdl-settings{padding:20px;width:min(640px,calc(100vw - 24px));max-height:90vh;box-sizing:border-box;overflow:auto;z-index:2147483647}.xdl-settings::backdrop{background:#0006}.xdl-settings form{display:grid;gap:14px}.xdl-settings-head,.xdl-settings-actions{display:flex;justify-content:space-between;align-items:center;gap:12px}.xdl-settings label{display:grid;gap:5px;min-width:0}.xdl-settings .xdl-check{display:flex;align-items:center;gap:8px}.xdl-settings input,.xdl-settings select{box-sizing:border-box;width:100%;min-width:0;padding:9px;background:transparent;color:inherit;border:1px solid light-dark(#b5c1c9,#657785);border-radius:6px;font:inherit}.xdl-settings input[type=checkbox]{width:auto}.xdl-settings button{font:inherit;color:inherit;background:transparent;border:1px solid light-dark(#b5c1c9,#657785);border-radius:8px;padding:7px 12px;cursor:pointer}.xdl-settings button:disabled{opacity:.5}.xdl-fields{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px}.xdl-separate{display:grid;gap:10px}.xdl-separate[hidden]{display:none}.xdl-tokens{display:flex;gap:5px;flex-wrap:wrap}.xdl-settings .xdl-token{padding:4px 8px;font-size:12px}.xdl-preview{display:grid;gap:6px;padding:12px;background:light-dark(#eff3f4,#273340);border-radius:8px;overflow-wrap:anywhere}.xdl-preview code{font-size:12px}.xdl-hint{margin:0;color:light-dark(#536471,#a7b5c1);font-size:12px}.xdl-validation{margin:0;color:light-dark(#b52520,#ff9985)}
 .xdl-behavior{width:min(420px,calc(100vw - 24px))}.xdl-behavior select:disabled{opacity:.5}
 @media(max-width:480px){.xdl-fields{grid-template-columns:1fr}.xdl-button{min-width:28px;padding:4px}.xdl-more{min-width:16px;padding:0}.xdl-count{display:none}.xdl-settings{padding:14px}}

@@ -74,6 +74,15 @@ function fixture({modern=false, quoted=false, toolbar=true, empty=false}={}) {
                     return {id:window.__managedDownloads.length};
                 };
             }
+            if(options.legacyManager){
+                window.GM_info={downloadMode:options.downloadMode||'browser'};
+                window.GM_download=details=>{
+                    window.__managedDownloads.push({...details,onload:undefined,onerror:undefined});
+                    const finish=()=>window.__managerError?details.onerror({error:window.__managerError}):details.onload({id:window.__managedDownloads.length});
+                    if(options.delayManager)window.__releaseManager=finish;else queueMicrotask(finish);
+                    return {abort(){}};
+                };
+            }
             localStorage.setItem('ujs-twitter-click-n-save-settings',JSON.stringify({hideTrends:false,highlightVisitedLinks:false,directLinks:false,handleTitle:false,cssRemoveMultimediaCarousel:false}));
         },{store,options});
         await page.goto(options.grid?'https://x.com/artist/media?filter=photo':options.viewer?`https://x.com/artist/status/${id}/photo/1`:'https://x.com/home');
@@ -420,6 +429,7 @@ function fixture({modern=false, quoted=false, toolbar=true, empty=false}={}) {
         const beforeFailure=downloads.length;
         await downloadMain(0);
         assert.match(await page.locator('.xdl-slot > .xdl-button').first().getAttribute('title'),/扩展名未获油猴允许/);
+        assert.match(await page.locator('.xdl-toast').innerText(),/扩展名未获油猴允许/,'touch users must see a persistent explanation without relying on hover titles');
         assert(!JSON.parse(await page.evaluate(()=>localStorage.getItem('ujs-twitter-click-n-save-downloaded-image-names'))).includes('TASK_FAILED'));
         assert.equal(downloads.length,beforeFailure,'failure must not fall back to a page confirmation');
         await page.evaluate(()=>window.__managerError=null);await downloadMain(0);
@@ -460,6 +470,16 @@ function fixture({modern=false, quoted=false, toolbar=true, empty=false}={}) {
         await start({mobile:true},{'xdownload-behavior-v1':{saveMethod:'task'}});await downloadMain(0);
         assert.match(await page.locator('.xdl-slot > .xdl-button').first().getAttribute('title'),/没有下载接口/);
         console.log('PASS: unsupported/native manager configurations explain the required setup before starting a save');
+
+        result=tweet(id,'artist',[photo('TASK_LEGACY')]);
+        await start({legacyManager:true,mobile:true},{'xdownload-behavior-v1':{saveMethod:'task'}});await downloadMain(0);
+        const legacyTask=await page.evaluate(()=>window.__managedDownloads[0]);
+        assert.equal(legacyTask.name,`artist_2026-12-08_${id}_01.jpg`);
+        assert.equal(legacyTask.saveAs,false);
+        assert.equal(await page.evaluate(()=>document.querySelector('.xdl-slot').dataset.state),'done');
+        await page.evaluate(()=>window.__menus['下载行为设置']());
+        assert.match(await page.locator('[data-download-mode]').innerText(),/浏览器 API/);
+        console.log('PASS: legacy GM_download/GM_info works and failures are readable on touch screens');
 
         result=tweet(id,'artist',[photo('TASK_SYNC')]);
         await start({grid:true,manager:true,mobile:true});capture();await openGridViewer();await viewerDownload(0);
